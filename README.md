@@ -20,3 +20,17 @@ A free, automated GitHub Action bot that monitors Ontario DriveTest centres for 
 5. The bot saves a record of the alert to `notified_dates.json` and commits it to the repository to prevent spamming you on the next run.
 
 
+
+## React presentation app
+
+The React dashboard is in `demo/`. From the repository root in PowerShell, start it with:
+
+```powershell
+cd demo\
+npm install
+npm run dev
+```
+
+To refresh its local snapshot from `MY_NAME`, `MY_LOCATIONS`, `MY_LICENSE_TYPES`, `MY_APPOINTMENT`, and `notified_dates.json`, first run `python demo/update_sample_data.py` from the repository root.
+
+The app includes Overview, Alert history, Preferences, and How it works views, plus centre filtering, search, CSV export, saved-scan replay, and an unsent email preview. It never reads `.env`, contacts the DriveTest feed, or sends email. The history represents records in `notified_dates.json`, so present it as a saved snapshot rather than current availability.
