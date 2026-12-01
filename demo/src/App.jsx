@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 const API = "/api";
-const dateLabel = (iso, options = { year: "numeric", month: "long", day: "numeric" }) => {
+export const dateLabel = (iso, options = { year: "numeric", month: "long", day: "numeric" }) => {
   if (!iso) return "Not set";
   return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: "UTC" }).format(new Date(`${iso}T12:00:00Z`));
 };
@@ -20,11 +20,11 @@ const icons = {
   check: <><path d="m5 12 4 4L19 6"/></>,
   arrow: <><path d="M5 12h14m-6-6 6 6-6 6"/></>,
 };
-function Icon({ name, size = 18 }) {
+export function Icon({ name, size = 18 }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg>;
 }
 
-async function api(path, options = {}) {
+export async function api(path, options = {}) {
   const response = await fetch(`${API}${path}`, {
     credentials: "same-origin",
     ...options,
@@ -35,18 +35,18 @@ async function api(path, options = {}) {
   return payload;
 }
 
-function StatCard({ label, value, foot, icon, accent = false }) {
+export function StatCard({ label, value, foot, icon, accent = false }) {
   return <article className={`stat-card ${accent ? "stat-card-accent" : ""}`}><div className="stat-label">{label}<span className="stat-icon"><Icon name={icon}/></span></div><strong className="stat-value">{value}</strong><span className="stat-foot">{foot}</span></article>;
 }
 
-function SelectedLocations({ locations }) {
+export function SelectedLocations({ locations }) {
   return <div className="selected-locations" aria-live="polite">
     <strong>{locations.length ? `Selected centres (${locations.length})` : "No centres selected"}</strong>
     {locations.length ? <div className="selected-location-list">{locations.map((location) => <span className="selected-location-chip" key={location}>{location}</span>)}</div> : <span className="selected-location-empty">Choose at least one centre.</span>}
   </div>;
 }
 
-function AlertTable({ rows, onPreview }) {
+export function AlertTable({ rows, onPreview }) {
   const statuses = { sent: "Email sent", recorded: "Saved", failed: "Email failed", none: "Saved" };
   return <div className="table-scroll"><table className="alert-table"><thead><tr><th>TEST DATE</th><th>TEST CENTRE</th><th>TYPE</th><th>STATUS</th><th aria-label="Actions"></th></tr></thead><tbody>
     {rows.length ? rows.map((row) => <tr key={row.id}>
@@ -59,7 +59,7 @@ function AlertTable({ rows, onPreview }) {
   </tbody></table></div>;
 }
 
-function AuthPage({ config, onAuth }) {
+export function AuthPage({ config, onAuth }) {
   const [mode, setMode] = useState("register");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -93,8 +93,8 @@ function AuthPage({ config, onAuth }) {
     <section className="auth-form-wrap"><form className="auth-form" onSubmit={submit}><div className="auth-form-heading"><p className="eyebrow">YOUR ROAD TEST ACCOUNT</p><h2>{mode === "register" ? "Create your account" : "Welcome back"}</h2><p>{mode === "register" ? "Save your preferences and start checking for earlier openings." : "Sign in to see your alert history and settings."}</p></div>
       {mode === "register" && <label className="form-field"><span>YOUR NAME</span><input value={form.name} onChange={(event) => update("name", event.target.value)} autoComplete="name" maxLength="80" required/></label>}
       <label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" maxLength="254" required/></label>
-      <label className="form-field"><span>PASSWORD</span><input type="password" value={form.password} onChange={(event) => update("password", event.target.value)} autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 8 : 1} maxLength="256" required/><small>{mode === "register" ? "Use at least 8 characters. No symbol or number is required." : "Enter your account password."}</small></label>
-      {mode === "register" && <label className="form-field"><span>CONFIRM PASSWORD</span><input type="password" value={form.confirmPassword} onChange={(event) => update("confirmPassword", event.target.value)} autoComplete="new-password" minLength="8" maxLength="256" required/></label>}
+      <label className="form-field"><span>PASSWORD</span><input aria-label="Password" type="password" value={form.password} onChange={(event) => update("password", event.target.value)} autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 8 : 1} maxLength="256" required/><small>{mode === "register" ? "Use at least 8 characters. No symbol or number is required." : "Enter your account password."}</small></label>
+      {mode === "register" && <label className="form-field"><span>CONFIRM PASSWORD</span><input aria-label="Confirm password" type="password" value={form.confirmPassword} onChange={(event) => update("confirmPassword", event.target.value)} autoComplete="new-password" minLength="8" maxLength="256" required/></label>}
       {mode === "register" && <>
         <label className="form-field"><span>BOOKED TEST DATE</span><input type="date" value={form.bookedDate} onChange={(event) => update("bookedDate", event.target.value)} required/></label>
         <fieldset className="choice-group"><legend>ROAD TEST TYPE</legend>{["G", "G2"].map((type) => <label key={type} className="check-option"><input type="checkbox" checked={form.licenseTypes.includes(type)} onChange={() => toggleList("licenseTypes", type)}/><span>{type}</span></label>)}</fieldset>
@@ -109,7 +109,7 @@ function AuthPage({ config, onAuth }) {
     </form></section></main>;
 }
 
-function EmailPreview({ appointment, onClose, user }) {
+export function EmailPreview({ appointment, onClose, user }) {
   if (!appointment) return null;
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="email-modal" role="dialog" aria-modal="true" aria-labelledby="email-title">
     <div className="modal-top"><span className="email-label">APPOINTMENT ALERT</span><button className="icon-button" onClick={onClose} aria-label="Close alert"><Icon name="close"/></button></div><div className="mail-illustration"><Icon name="mail" size={23}/></div>
@@ -119,7 +119,7 @@ function EmailPreview({ appointment, onClose, user }) {
   </section></div>;
 }
 
-function Overview({ user, notifications, onScan, onPreview, onHistory, scanning, emailConfigured }) {
+export function Overview({ user, notifications, onScan, onPreview, onHistory, scanning, emailConfigured }) {
   const date = user.bookedDate;
   const lastScan = user.lastScanAt ? new Intl.DateTimeFormat("en-CA", { dateStyle: "medium", timeStyle: "short" }).format(new Date(user.lastScanAt)) : "Not scanned yet";
   return <>
@@ -131,14 +131,14 @@ function Overview({ user, notifications, onScan, onPreview, onHistory, scanning,
   </>;
 }
 
-function History({ notifications, onPreview, filter, setFilter, search, setSearch, user }) {
+export function History({ notifications, onPreview, filter, setFilter, search, setSearch, user }) {
   return <><div className="page-heading"><div><p className="eyebrow">YOUR ACCOUNT <span>/</span> ALERT HISTORY</p><h1>Notification history</h1><p className="heading-copy">Review matches found by your account’s scans.</p></div></div>
     <div className="history-toolbar"><label className="search-field"><span className="search-glyph">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search date or centre" aria-label="Search alert history"/></label><label className="select-wrap"><span>TEST CENTRE</span><select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All centres</option>{user.locations.map((location) => <option key={location}>{location}</option>)}</select></label><span className="results-count">{notifications.length} {notifications.length === 1 ? "record" : "records"}</span></div>
     <section className="content-card history-card"><div className="section-heading"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Earlier appointment dates</h2><p>Each location, test type, and date is stored once for your account.</p></div><span className="history-total"><Icon name="check" size={15}/> Private to your account</span></div><AlertTable rows={notifications} onPreview={onPreview}/></section>
   </>;
 }
 
-function ProfileEditor({ user, emailConfigured, locations, onSave }) {
+export function ProfileEditor({ user, emailConfigured, locations, onSave }) {
   const [form, setForm] = useState(user);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -161,7 +161,7 @@ function ProfileEditor({ user, emailConfigured, locations, onSave }) {
   </form>;
 }
 
-function HowItWorks({ user }) {
+export function HowItWorks({ user }) {
   const steps = [["01", "Check appointment availability", "A scan requests the current public bookable-date feed."], ["02", "Match your preferences", `Only ${user.licenseTypes.join(" / ")} tests at ${user.locations.join(" or ")} are considered.`], ["03", "Compare with your booked date", `Dates after ${dateLabel(user.bookedDate)} are outside your target window.`], ["04", "Save a new match and notify", "Each opening is stored once for your account. Email is sent only when you enable alerts."]];
   return <><div className="page-heading"><div><p className="eyebrow">YOUR NOTIFICATION SERVICE</p><h1>How the alerts work</h1><p className="heading-copy">A check runs against your profile, then keeps only relevant earlier dates.</p></div></div><section className="content-card process-card"><div className="section-heading"><div><p className="eyebrow">FROM CHECK TO EMAIL</p><h2>Four steps</h2><p>The app applies your saved settings on every scan.</p></div></div><div className="process-list">{steps.map(([number, title, description]) => <article key={number}><span className="process-number">{number}</span><div><h3>{title}</h3><p>{description}</p></div><span className="process-complete"><Icon name="check" size={15}/></span></article>)}</div></section></>;
 }

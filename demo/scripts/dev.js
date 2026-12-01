@@ -45,7 +45,9 @@ async function main() {
   start(python, ["server.py"]);
   for (let attempt = 0; attempt < 32; attempt += 1) {
     if (await portIsOpen()) {
-      start(process.execPath, [path.join(root, "node_modules", "vite", "bin", "vite.js"), "--host", "127.0.0.1"]);
+      const viteArgs = [path.join(root, "node_modules", "vite", "bin", "vite.js"), "--host", "127.0.0.1"];
+      if (process.env.ROAD_TEST_VITE_PORT) viteArgs.push("--port", process.env.ROAD_TEST_VITE_PORT, "--strictPort");
+      start(process.execPath, viteArgs);
       return;
     }
     if (children[0]?.exitCode !== null) {

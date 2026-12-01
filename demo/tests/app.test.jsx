@@ -1,0 +1,180 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  AlertTable,
+  App,
+  AuthPage,
+  EmailPreview,
+  History,
+  HowItWorks,
+  Icon,
+  Overview,
+  ProfileEditor,
+  SelectedLocations,
+  StatCard,
+  api,
+  dateLabel,
+} from "../src/App.jsx";
+
+const user = {
+  id: 4,
+  name: "Artemis",
+  email: "artemis@example.test",
+  bookedDate: "2030-10-20",
+  locations: ["Barrie", "Orillia"],
+  licenseTypes: ["G"],
+  emailAlerts: true,
+  lastScanAt: null,
+};
+const notifications = [{ id: 1, date: "2030-09-22", location: "Barrie", testType: "G", emailStatus: "sent", foundAt: "2030-01-01T00:00:00Z" }];
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("shared helpers and display components", () => {
+  it("formats ISO dates consistently and handles empty values", () => {
+    expect(dateLabel("2030-10-20")).toBe("October 20, 2030");
+    expect(dateLabel("2030-10-20", { month: "short", day: "numeric" })).toBe("Oct 20");
+    expect(dateLabel("")).toBe("Not set");
+  });
+
+  it("renders an accessible decorative icon at the requested size", () => {
+    const { container } = render(<Icon name="check" size={24}/>);
+    expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(container.querySelector("svg")).toHaveAttribute("width", "24");
+  });
+
+  it("renders stat values and accent state", () => {
+    render(<StatCard label="MATCHING ALERTS" value={3} foot="Saved" icon="history" accent/>);
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("MATCHING ALERTS").closest("article")).toHaveClass("stat-card-accent");
+  });
+
+  it("shows selected test centre chips or the empty state", () => {
+    const { rerender } = render(<SelectedLocations locations={["Barrie", "Orillia"]}/>);
+    expect(screen.getByText("Selected centres (2)")).toBeInTheDocument();
+    expect(screen.getByText("Barrie")).toBeInTheDocument();
+    rerender(<SelectedLocations locations={[]}/>);
+    expect(screen.getByText("No centres selected")).toBeInTheDocument();
+  });
+
+  it("renders alert rows, empty state, and opens a selected alert", async () => {
+    const onPreview = vi.fn();
+    const { rerender } = render(<AlertTable rows={notifications} onPreview={onPreview}/>);
+    expect(screen.getByText("Email sent")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "View alert" }));
+    expect(onPreview).toHaveBeenCalledWith(notifications[0]);
+    rerender(<AlertTable rows={[]} onPreview={onPreview}/>);
+    expect(screen.getByText(/No matching appointments/)).toBeInTheDocument();
+  });
+
+  it("opens and dismisses the email preview", async () => {
+    const onClose = vi.fn();
+    render(<EmailPreview appointment={notifications[0]} onClose={onClose} user={user}/>);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Barrie");
+    await userEvent.click(screen.getByRole("button", { name: "Close alert" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("API helper", () => {
+  it("sends same-origin requests and decodes successful JSON", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api("/health")).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledWith("/api/health", expect.objectContaining({ credentials: "same-origin" }));
+  });
+
+  it("surfaces server errors and falls back for non-JSON errors", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: "Bad request" }) }));
+    await expect(api("/profile")).rejects.toThrow("Bad request");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => { throw new Error("not JSON"); } }));
+    await expect(api("/profile")).rejects.toThrow("The request could not be completed.");
+  });
+});
+
+describe("account form and page components", () => {
+  const config = { defaults: {}, availableLocations: ["Barrie", "Orillia"], emailConfigured: false };
+
+  it("filters centres and clears the test centre query", async () => {
+    const user = userEvent.setup();
+    render(<AuthPage config={config} onAuth={vi.fn()}/>);
+    await user.type(screen.getByRole("textbox", { name: "Find a test centre" }), "barr");
+    expect(screen.getByLabelText("Barrie")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Orillia")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear test centre search" }));
+    expect(screen.getByLabelText("Orillia")).toBeInTheDocument();
+  });
+
+  it("submits valid signup details and rejects mismatched confirmation", async () => {
+    const userEventApi = userEvent.setup();
+    const onAuth = vi.fn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ user: { id: 5, name: "Test Driver" } }) }));
+    render(<AuthPage config={config} onAuth={onAuth}/>);
+    await userEventApi.type(screen.getByLabelText("YOUR NAME"), "Test Driver");
+    await userEventApi.type(screen.getByLabelText("EMAIL ADDRESS"), "driver@example.test");
+    await userEventApi.type(screen.getByLabelText("Password"), "Password8");
+    await userEventApi.type(screen.getByLabelText("Confirm password"), "Different8");
+    await userEventApi.type(screen.getByLabelText("BOOKED TEST DATE"), "2030-10-20");
+    await userEventApi.click(screen.getByRole("checkbox", { name: "Barrie" }));
+    await userEventApi.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("passwords do not match");
+    expect(onAuth).not.toHaveBeenCalled();
+    await userEventApi.clear(screen.getByLabelText("Confirm password"));
+    await userEventApi.type(screen.getByLabelText("Confirm password"), "Password8");
+    await userEventApi.click(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() => expect(onAuth).toHaveBeenCalledWith({ id: 5, name: "Test Driver" }));
+  });
+
+  it("renders overview actions and delegates scan, alert, and history callbacks", async () => {
+    const onScan = vi.fn(); const onPreview = vi.fn(); const onHistory = vi.fn();
+    render(<Overview user={user} notifications={notifications} onScan={onScan} onPreview={onPreview} onHistory={onHistory} scanning={false} emailConfigured/>);
+    expect(screen.getByText(/Your booked G test is/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Check for earlier dates" }));
+    await userEvent.click(screen.getByRole("button", { name: "View alert" }));
+    await userEvent.click(screen.getByRole("button", { name: /View all alerts/ }));
+    expect(onScan).toHaveBeenCalledOnce();
+    expect(onPreview).toHaveBeenCalledWith(notifications[0]);
+    expect(onHistory).toHaveBeenCalledOnce();
+  });
+
+  it("filters history by search and selected centre", async () => {
+    const setFilter = vi.fn(); const setSearch = vi.fn(); const onPreview = vi.fn();
+    render(<History notifications={notifications} user={user} onPreview={onPreview} filter="all" setFilter={setFilter} search="" setSearch={setSearch}/>);
+    await userEvent.type(screen.getByRole("textbox", { name: "Search alert history" }), "Barrie");
+    await userEvent.selectOptions(screen.getByLabelText("TEST CENTRE"), "Barrie");
+    expect(setSearch).toHaveBeenCalled();
+    expect(setFilter).toHaveBeenCalledWith("Barrie");
+    expect(screen.getByText("Earlier appointment dates")).toBeInTheDocument();
+  });
+
+  it("saves edited booked test date through the profile API", async () => {
+    const onSave = vi.fn();
+    const updatedUser = { ...user, bookedDate: "2030-10-10" };
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: updatedUser }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor user={user} emailConfigured locations={["Barrie", "Orillia"]} onSave={onSave}/>);
+    fireEvent.change(screen.getByLabelText("BOOKED TEST DATE"), { target: { value: "2030-10-10" } });
+    await userEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Your preferences have been saved.");
+    expect(fetchMock).toHaveBeenCalledWith("/api/profile", expect.objectContaining({ method: "PUT" }));
+    expect(onSave).toHaveBeenCalledWith(updatedUser);
+  });
+
+  it("explains how a profile's date and test filters affect scans", () => {
+    render(<HowItWorks user={user}/>);
+    expect(screen.getByText(/Barrie or Orillia/)).toBeInTheDocument();
+    expect(screen.getByText(/October 20, 2030/)).toBeInTheDocument();
+  });
+
+  it("shows loading and connection errors in the root app", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("API unavailable")));
+    render(<App/>);
+    expect(screen.getByText(/Connecting to Road Test Alert/)).toBeInTheDocument();
+    expect(await screen.findByText("API unavailable")).toBeInTheDocument();
+  });
+});

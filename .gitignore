@@ -13,6 +13,9 @@ develop-eggs/
 dist/
 demo/node_modules/
 demo/data/
+demo/test-results/
+demo/playwright-report/
+demo/playwright/.cache/
 downloads/
 eggs/
 .eggs/

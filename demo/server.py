@@ -6,6 +6,7 @@ under demo/data (git-ignored).
 """
 
 import ast
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-DATA_DIR = APP_DIR / "data"
+DATA_DIR = Path(os.getenv("ROAD_TEST_DATA_DIR", APP_DIR / "data"))
 DB_FILE = DATA_DIR / "road_test_alerts.sqlite3"
 CHECKER_FILE = ROOT / "check_dates.py"
 HISTORY_FILE = ROOT / "notified_dates.json"
@@ -80,13 +81,21 @@ def read_local_defaults():
     return defaults
 
 
+@contextmanager
 def get_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_FILE, timeout=15)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA journal_mode = WAL")
-    return connection
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def init_db():
@@ -162,6 +171,16 @@ def parse_feed_date(value):
 
 
 def fetch_available_dates():
+    fixture_file = os.getenv("ROAD_TEST_FEED_FILE")
+    if fixture_file:
+        payload = json.loads(Path(fixture_file).read_text(encoding="utf-8"))
+        rows = []
+        for row in payload.get("rows", []):
+            available_date = parse_feed_date(row.get("availableDateLabel") or row.get("availableDate"))
+            if not available_date:
+                continue
+            rows.append({"location": row.get("testCentre", ""), "testType": row.get("testType", ""), "date": available_date})
+        return rows
     request = urllib.request.Request(
         FEED_URL,
         headers={"User-Agent": "OntarioRoadTestAlert/1.0 (+appointment availability checker)"},

@@ -4,7 +4,7 @@ A free, automated GitHub Action bot that monitors Ontario DriveTest centres for 
 
 ## Features
 
-- **Automated Monitoring:** Runs every 2 hours via GitHub Actions (can be customized).
+- **Automated Monitoring:** Runs hourly via GitHub Actions (can be customized).
 - **API-Based:** Fetches data directly from the hidden JSON API used by the website (much faster and more reliable than HTML scraping).
 - **Custom Filters:** Only alerts you for the specific cities and license types (G or G2) you care about.
 - **Spam-Free:** Uses a deduplication system (`notified_dates.json`) so you only get an email when a *new* appointment appears, not every time the bot runs.
@@ -13,7 +13,7 @@ A free, automated GitHub Action bot that monitors Ontario DriveTest centres for 
 
 ## How It Works
 
-1. Every 2 hours, GitHub Actions spins up a virtual machine.
+1. Every hour, GitHub Actions spins up a virtual machine.
 2. The Python script (`check_dates.py`) fetches the latest available dates from the DriveTest statistics JSON.
 3. It filters the results based on your `MY_LOCATIONS` and `MY_LICENSE_TYPES`.
 4. If a new appointment is found (one that hasn't been emailed before), it uses EmailJS to send you an alert.
@@ -35,6 +35,18 @@ Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). Th
 
 Users can create accounts and sign in with email and password. Passwords are stored as PBKDF2 hashes, and sessions use HTTP-only cookies. Each account keeps its own booked date, test centres, test types, automatic email delivery, and alert history. The first account created with the same name and filters as the existing `check_dates.py` settings can import the legacy IDs in `notified_dates.json`.
 
-The app can run a live availability scan manually. While the API is running, every account is also checked every two hours. A new matching opening is emailed automatically to the address on that account. Email delivery reuses the existing `check_dates.send_email` function, EmailJS service/template IDs, and server-side `EMAILJS_*` settings from the root `.env`; credentials are never sent to the browser. The EmailJS template should use the existing `user_email` parameter for its recipient field.
+The app can run a live availability scan manually. While the API is running, every account is also checked hourly. A new matching opening is emailed automatically to the address on that account. Email delivery reuses the existing `check_dates.send_email` function, EmailJS service/template IDs, and server-side `EMAILJS_*` settings from the root `.env`; credentials are never sent to the browser. The EmailJS template should use the existing `user_email` parameter for its recipient field.
 
 This app currently runs on the local machine where it is started. A public release would need a persistent hosted API/database and HTTPS configuration.
+
+## Tests
+
+From `demo/`, run the React unit tests, Python checker/API tests, and isolated Playwright browser test with:
+
+```powershell
+npm install
+npx playwright install chromium
+npm run test:all
+```
+
+The end-to-end test launches its own API and Vite server, uses a temporary SQLite database and fixture availability feed, and leaves the app's local account data and EmailJS configuration untouched. GitHub Actions runs these suites for pushes and pull requests.
