@@ -99,6 +99,15 @@ class ServerFunctionsTests(unittest.TestCase):
         self.assertIsNone(app.parse_feed_date(""))
         self.assertIsNone(app.parse_feed_date("unknown"))
 
+    def test_existing_accounts_are_marked_as_having_seen_intro_during_migration(self):
+        user_id = self.add_user()
+        with app.get_db() as db:
+            db.execute("ALTER TABLE users DROP COLUMN has_seen_intro")
+        app.init_db()
+        with app.get_db() as db:
+            row = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        self.assertTrue(app.profile_from_row(row)["hasSeenIntro"])
+
     def test_fetch_available_dates_from_fixture_and_remote_response(self):
         fixture = self.data / "feed.json"
         fixture.write_text(json.dumps({"rows": [
@@ -311,10 +320,15 @@ class ApiEndpointTests(unittest.TestCase):
         status, body, cookie = self.register()
         self.assertEqual(status, 201)
         self.assertEqual(body["user"]["email"], PROFILE["email"])
+        self.assertFalse(body["user"]["hasSeenIntro"])
+        status, intro, _ = self.request("POST", "/api/onboarding/complete", {}, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertTrue(intro["user"]["hasSeenIntro"])
         self.assertIn("HttpOnly", self.request("POST", "/api/auth/register", {**PROFILE, "email": "cookie@example.test", "password": "Password8"})[2]["Set-Cookie"])
         status, login, login_headers = self.request("POST", "/api/auth/login", {"email": PROFILE["email"].upper(), "password": "Password8"})
         self.assertEqual(status, 200)
         self.assertEqual(login["user"]["email"], PROFILE["email"])
+        self.assertTrue(login["user"]["hasSeenIntro"])
         login_cookie = login_headers["Set-Cookie"].split(";", 1)[0]
         changed = {**PROFILE, "bookedDate": "2030-10-10"}
         status, updated, _ = self.request("PUT", "/api/profile", changed, cookie=login_cookie)
@@ -335,6 +349,7 @@ class ApiEndpointTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/auth/register", raw=b"{")[0], 400)
         self.assertEqual(self.request("POST", "/api/auth/register", raw=b"x" * 64001)[0], 400)
         self.assertEqual(self.request("PUT", "/api/profile", PROFILE)[0], 401)
+        self.assertEqual(self.request("POST", "/api/onboarding/complete", {})[0], 401)
         _, _, cookie = self.register(email="person@example.test")
         self.assertEqual(self.request("PUT", "/api/profile", {**PROFILE, "bookedDate": "invalid"}, cookie=cookie)[0], 400)
         self.assertEqual(self.request("PUT", "/api/other", PROFILE, cookie=cookie)[0], 404)

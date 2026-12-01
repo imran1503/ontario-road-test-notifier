@@ -13,16 +13,18 @@ test("sign up, update a manually changed test date, scan, review, export, and si
   await page.getByRole("checkbox", { name: "Barrie" }).check();
   await page.getByRole("button", { name: "Create account" }).click();
 
-  await expect(page.getByRole("heading", { name: /Welcome back, E2E Driver/ })).toBeVisible();
-  await expect(page.getByText("Email alerts", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How the alerts work" })).toBeVisible();
+  await expect(page.getByText("Email setup needed", { exact: true })).toBeVisible();
+  await expect(page.locator(".topbar-account")).toHaveClass(/has-email-warning/);
+  await page.getByRole("button", { name: "Overview" }).click();
 
-  await page.getByRole("button", { name: "Preferences" }).click();
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
   await page.getByLabel("BOOKED TEST DATE").fill("2030-10-10");
   await page.getByRole("button", { name: "Save preferences" }).click();
   await expect(page.getByRole("status")).toHaveText("Your preferences have been saved.");
 
   await page.getByRole("button", { name: "Overview" }).click();
-  await expect(page.getByText("October 10, 2030")).toBeVisible();
+  await expect(page.getByText("Oct 10, 2030", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Check for earlier dates" }).click();
   await expect(page.getByText("September 22, 2030").first()).toBeVisible();
   await expect(page.getByText("October 15, 2030")).toHaveCount(0);
@@ -30,6 +32,8 @@ test("sign up, update a manually changed test date, scan, review, export, and si
   await page.getByRole("button", { name: "Alert history" }).click();
   await expect(page.getByRole("heading", { name: "Notification history" })).toBeVisible();
   await expect(page.getByText("September 22, 2030").first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "EMAIL" })).toBeVisible();
+  await expect(page.getByText("Email failed").first()).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download CSV" }).click();
   const download = await downloadPromise;
@@ -42,5 +46,5 @@ test("sign up, update a manually changed test date, scan, review, export, and si
   await page.getByLabel("Password", { exact: true }).fill("password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: /Welcome back, E2E Driver/ })).toBeVisible();
-  await expect(page.getByText("October 10, 2030")).toBeVisible();
+  await expect(page.getByText("Oct 10, 2030", { exact: true })).toBeVisible();
 });

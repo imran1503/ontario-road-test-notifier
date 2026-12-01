@@ -35,6 +35,22 @@ Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). Th
 
 Users can create accounts and sign in with email and password. Passwords are stored as PBKDF2 hashes, and sessions use HTTP-only cookies. Each account keeps its own booked date, test centres, test types, automatic email delivery, and alert history. The first account created with the same name and filters as the existing `check_dates.py` settings can import the legacy IDs in `notified_dates.json`.
 
+New accounts see “How it works” on their first sign-in; later sign-ins open Overview. Existing accounts keep their current Overview landing page, and the process summary is available from “How it works” in the navigation.
+
+### Local test accounts
+
+These accounts are seeded in the local database for trying the app. Use the same password for each: `password`.
+
+| Email | Booked test date |
+|---|---|
+| `test1@example.test` | February 28, 2027 |
+| `test2@example.test` | April 1, 2027 |
+| `test3@example.test` | April 9, 2027 |
+| `test4@example.test` | May 16, 2027 |
+| `test5@example.test` | May 17, 2027 |
+
+These accounts exist in the current local database. They are not recreated automatically if that database is deleted or reset.
+
 The app can run a live availability scan manually. While the API is running, every account is also checked hourly. A new matching opening is emailed automatically to the address on that account. Email delivery reuses the existing `check_dates.send_email` function, EmailJS service/template IDs, and server-side `EMAILJS_*` settings from the root `.env`; credentials are never sent to the browser. The EmailJS template should use the existing `user_email` parameter for its recipient field.
 
 This app currently runs on the local machine where it is started. A public release would need a persistent hosted API/database and HTTPS configuration.

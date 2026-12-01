@@ -26,6 +26,7 @@ const user = {
   locations: ["Barrie", "Orillia"],
   licenseTypes: ["G"],
   emailAlerts: true,
+  hasSeenIntro: true,
   lastScanAt: null,
 };
 const notifications = [{ id: 1, date: "2030-09-22", location: "Barrie", testType: "G", emailStatus: "sent", foundAt: "2030-01-01T00:00:00Z" }];
@@ -66,8 +67,13 @@ describe("shared helpers and display components", () => {
     const onPreview = vi.fn();
     const { rerender } = render(<AlertTable rows={notifications} onPreview={onPreview}/>);
     expect(screen.getByText("Email sent")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "EMAIL" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "View alert" }));
     expect(onPreview).toHaveBeenCalledWith(notifications[0]);
+    rerender(<AlertTable rows={[{ ...notifications[0], emailStatus: "recorded", foundAt: null }]} onPreview={onPreview}/>);
+    expect(screen.queryByRole("columnheader", { name: "EMAIL" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Imported from saved history/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
     rerender(<AlertTable rows={[]} onPreview={onPreview}/>);
     expect(screen.getByText(/No matching appointments/)).toBeInTheDocument();
   });
@@ -132,8 +138,13 @@ describe("account form and page components", () => {
 
   it("renders overview actions and delegates scan, alert, and history callbacks", async () => {
     const onScan = vi.fn(); const onPreview = vi.fn(); const onHistory = vi.fn();
-    render(<Overview user={user} notifications={notifications} onScan={onScan} onPreview={onPreview} onHistory={onHistory} scanning={false} emailConfigured/>);
-    expect(screen.getByText(/Your booked G test is/)).toBeInTheDocument();
+    render(<Overview user={user} notifications={notifications} onScan={onScan} onPreview={onPreview} onHistory={onHistory} scanning={false}/>);
+    expect(screen.getByText("We’ll check your selected centres for earlier dates.")).toBeInTheDocument();
+    expect(screen.getByText("Oct 20, 2030")).toBeInTheDocument();
+    expect(screen.queryByText("Filter. Compare. Notify.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Automatic email alerts ready/)).not.toBeInTheDocument();
+    expect(screen.getByText("Last scan: Not scanned yet")).toBeInTheDocument();
+    expect(screen.queryByText("Account active")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Check for earlier dates" }));
     await userEvent.click(screen.getByRole("button", { name: "View alert" }));
     await userEvent.click(screen.getByRole("button", { name: /View all alerts/ }));
@@ -169,6 +180,7 @@ describe("account form and page components", () => {
     render(<HowItWorks user={user}/>);
     expect(screen.getByText(/Barrie or Orillia/)).toBeInTheDocument();
     expect(screen.getByText(/October 20, 2030/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Three steps" })).toBeInTheDocument();
   });
 
   it("shows loading and connection errors in the root app", async () => {
@@ -176,5 +188,36 @@ describe("account form and page components", () => {
     render(<App/>);
     expect(screen.getByText(/Connecting to Road Test Alert/)).toBeInTheDocument();
     expect(await screen.findByText("API unavailable")).toBeInTheDocument();
+  });
+
+  it("keeps the email warning hidden when email delivery is configured", async () => {
+    const responses = {
+      "/api/config": { defaults: {}, availableLocations: ["Barrie"], emailConfigured: true },
+      "/api/me": { user },
+      "/api/notifications": { notifications: [] },
+      "/api/email-status": { configured: true },
+    };
+    vi.stubGlobal("fetch", vi.fn((url) => Promise.resolve({ ok: true, json: async () => responses[url] })));
+    const { container } = render(<App/>);
+    expect(await screen.findByRole("heading", { name: /Welcome back, Artemis/ })).toBeInTheDocument();
+    expect(screen.queryByText("Email setup needed")).not.toBeInTheDocument();
+    expect(container.querySelector(".topbar-account")).not.toHaveClass("has-email-warning");
+  });
+
+  it("lands new accounts on How it works and records the first visit", async () => {
+    const newUser = { ...user, hasSeenIntro: false };
+    const responses = {
+      "/api/config": { defaults: {}, availableLocations: ["Barrie"], emailConfigured: true },
+      "/api/me": { user: newUser },
+      "/api/onboarding/complete": { user: { ...newUser, hasSeenIntro: true } },
+      "/api/notifications": { notifications: [] },
+      "/api/email-status": { configured: true },
+    };
+    const fetchMock = vi.fn((url) => Promise.resolve({ ok: true, json: async () => responses[url] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App/>);
+    expect(await screen.findByRole("heading", { name: "How the alerts work" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Three steps" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/onboarding/complete", expect.objectContaining({ method: "POST" }));
   });
 });

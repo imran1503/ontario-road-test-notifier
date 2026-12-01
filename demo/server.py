@@ -111,6 +111,7 @@ def init_db():
             locations_json TEXT NOT NULL,
             license_types_json TEXT NOT NULL,
             email_alerts INTEGER NOT NULL DEFAULT 1,
+            has_seen_intro INTEGER NOT NULL DEFAULT 0,
             last_scan_at TEXT,
             created_at TEXT NOT NULL
         );
@@ -138,6 +139,10 @@ def init_db():
         """)
         # Email is the core service: migrate any existing accounts to automatic delivery.
         db.execute("UPDATE users SET email_alerts=1 WHERE email_alerts=0")
+        user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+        if "has_seen_intro" not in user_columns:
+            db.execute("ALTER TABLE users ADD COLUMN has_seen_intro INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE users SET has_seen_intro=1")
 
 
 def profile_from_row(row):
@@ -149,6 +154,7 @@ def profile_from_row(row):
         "locations": json.loads(row["locations_json"]),
         "licenseTypes": json.loads(row["license_types_json"]),
         "emailAlerts": bool(row["email_alerts"]),
+        "hasSeenIntro": bool(row["has_seen_intro"]),
         "lastScanAt": row["last_scan_at"],
     }
 
@@ -507,6 +513,11 @@ class ApiHandler(BaseHTTPRequestHandler):
         user = self._auth_required()
         if not user:
             return
+        if path == "/api/onboarding/complete":
+            with get_db() as db:
+                db.execute("UPDATE users SET has_seen_intro=1 WHERE id=?", (user["id"],))
+                updated_user = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+            return self._json(200, {"user": profile_from_row(updated_user)})
         if path == "/api/scan":
             try:
                 result = scan_user(user["id"])
