@@ -65,6 +65,8 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual(payload["template_params"]["user_email"], "person@example.com")
             self.assertEqual(payload["template_params"]["user_name"], "Artemis")
             self.assertIn("Barrie", payload["template_params"]["message"])
+            self.assertIn('href="https://booking.drivetest.ca/"', payload["template_params"]["message"])
+            self.assertIn("official DriveTest booking site", payload["template_params"]["message"])
             self.assertEqual(payload["accessToken"], "private")
         with patch.dict(os.environ, env, clear=False), patch.object(check_dates.requests, "post", return_value=Mock(status_code=500, text="failed")):
             self.assertFalse(check_dates.send_email([match]))

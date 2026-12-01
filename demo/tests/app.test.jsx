@@ -82,6 +82,8 @@ describe("shared helpers and display components", () => {
     const onClose = vi.fn();
     render(<EmailPreview appointment={notifications[0]} onClose={onClose} user={user}/>);
     expect(screen.getByRole("dialog")).toHaveTextContent("Barrie");
+    expect(screen.getByRole("link", { name: /Book or manage on DriveTest/ })).toHaveAttribute("href", "https://booking.drivetest.ca/");
+    expect(screen.getByRole("link", { name: /Book or manage on DriveTest/ })).toHaveAttribute("target", "_blank");
     await userEvent.click(screen.getByRole("button", { name: "Close alert" }));
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -141,6 +143,7 @@ describe("account form and page components", () => {
     render(<Overview user={user} notifications={notifications} onScan={onScan} onPreview={onPreview} onHistory={onHistory} scanning={false}/>);
     expect(screen.getByText("We’ll check your selected centres for earlier dates.")).toBeInTheDocument();
     expect(screen.getByText("Oct 20, 2030")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Book or manage on DriveTest" })).toHaveAttribute("href", "https://booking.drivetest.ca/");
     expect(screen.queryByText("Filter. Compare. Notify.")).not.toBeInTheDocument();
     expect(screen.queryByText(/Automatic email alerts ready/)).not.toBeInTheDocument();
     expect(screen.getByText("Last scan: Not scanned yet")).toBeInTheDocument();
@@ -200,6 +203,7 @@ describe("account form and page components", () => {
     vi.stubGlobal("fetch", vi.fn((url) => Promise.resolve({ ok: true, json: async () => responses[url] })));
     const { container } = render(<App/>);
     expect(await screen.findByRole("heading", { name: /Welcome back, Artemis/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View source on GitHub" })).toHaveAttribute("href", "https://github.com/imran1503/ontario-road-test-notifier");
     expect(screen.queryByText("Email setup needed")).not.toBeInTheDocument();
     expect(container.querySelector(".topbar-account")).not.toHaveClass("has-email-warning");
   });

@@ -163,3 +163,10 @@ body,.app-shell{font-size:16px;line-height:1.5}
 .email-status-warning .topbar-status-icon{background:#f2e2bc;color:#805b14}
 .email-status-warning .topbar-email-copy small{color:#806b43}
 .email-warning-dot{height:8px;width:8px;flex:none;border-radius:50%;background:#d58c22;box-shadow:0 0 0 3px #f4e1bc}
+.stat-action{display:inline-flex;align-items:center;gap:5px;margin-top:7px;color:#0b4f86;font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.stat-action:hover{color:#073760}
+.email-booking-link{width:100%;margin-bottom:9px;background:#0b4f86;color:white;text-decoration:none}
+.email-booking-link:hover{background:#073760}
+.email-booking-link span{font-size:15px}
+.app-footer a{color:#0b4f86;text-decoration:underline;text-underline-offset:3px}
+.app-footer a:hover{color:#073760}

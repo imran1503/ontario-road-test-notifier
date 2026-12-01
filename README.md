@@ -1,6 +1,6 @@
 # Ontario Road Test Notifier
 
-A free, automated GitHub Action bot that monitors Ontario DriveTest centres for available road test appointments (G and G2). When a new slot opens up that matches your criteria, it sends you an email notification instantly.
+An Ontario road test availability notifier with a GitHub Actions bot and a React account web app. It checks for earlier G and G2 appointments that match a driver's preferences and emails them when a match appears.
 
 ## Features
 
@@ -23,7 +23,25 @@ A free, automated GitHub Action bot that monitors Ontario DriveTest centres for 
 
 ## Road Test Alert web application
 
-The React application and Python account API are in `demo/`. From the repository root in PowerShell, start both services with:
+The web app is the intended way for drivers to use the notification service: people create an account, save their booked test and preferences, and receive email when an earlier matching appointment appears. Drivers still review availability and change their booking through the official [DriveTest booking site](https://booking.drivetest.ca/); Road Test Alert does not reserve or rebook appointments.
+
+### How a driver uses it
+
+1. Create an account with an email address, booked test date, G or G2 class, and one or more test centres.
+2. On first sign-in, review “How it works.” The overview is the landing page on later visits.
+3. The service checks availability hourly. A driver can also start a manual check from Overview.
+4. Matching earlier dates appear in alert history and are emailed to the account address. The email and account overview link to DriveTest so the driver can check the opening and manage their appointment.
+5. If the booked date or search preferences change, update them under Preferences. Future scans use the updated settings.
+
+### Hosted service goal
+
+The intended release is one hosted web app and API shared by its users. Drivers should be able to register and use the service without cloning this repository or starting a server on their own computer. Each account's profile and alert history must remain available across sessions and app restarts.
+
+This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, connect the dedicated EmailJS sender, and add operational monitoring and account recovery. The hourly scanner must run reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
+
+### Run locally for development
+
+From the repository root in PowerShell:
 
 ```powershell
 cd demo\
@@ -31,29 +49,23 @@ npm install
 npm run dev
 ```
 
-Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). The `dev` command starts the Python API on port 8766 first, then Vite. It requires Python 3 and Node.js. Account preferences and notification records are stored in the ignored local database at `demo/data/road_test_alerts.sqlite3`.
+Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). The `dev` command starts the Python API on port 8766 before Vite. It requires Python 3 and Node.js. Local account preferences and notification records are stored in the ignored SQLite database at `demo/data/road_test_alerts.sqlite3`.
 
-Users can create accounts and sign in with email and password. Passwords are stored as PBKDF2 hashes, and sessions use HTTP-only cookies. Each account keeps its own booked date, test centres, test types, automatic email delivery, and alert history. The first account created with the same name and filters as the existing `check_dates.py` settings can import the legacy IDs in `notified_dates.json`.
+### Email and local test accounts
 
-New accounts see “How it works” on their first sign-in; later sign-ins open Overview. Existing accounts keep their current Overview landing page, and the process summary is available from “How it works” in the navigation.
+Email delivery reuses the existing `check_dates.send_email` function and the EmailJS service, template, and server-side `EMAILJS_*` settings from the root `.env`; credentials are never sent to the browser. Set the template's **To Email** field to `{{user_email}}` so each alert goes to that account's address. The default **From Email** uses the email account connected to the selected EmailJS service.
 
-### Local test accounts
-
-These accounts are seeded in the local database for trying the app. Use the same password for each: `password`.
+These accounts are seeded in the current local database for trying the app. They share the password `password`; all five addresses route to `ontariodrivetestnotification@gmail.com`.
 
 | Email | Booked test date |
 |---|---|
-| `test1@example.test` | February 28, 2027 |
-| `test2@example.test` | April 1, 2027 |
-| `test3@example.test` | April 9, 2027 |
-| `test4@example.test` | May 16, 2027 |
-| `test5@example.test` | May 17, 2027 |
+| `ontariodrivetestnotification+test1@gmail.com` | February 28, 2027 |
+| `ontariodrivetestnotification+test2@gmail.com` | April 1, 2027 |
+| `ontariodrivetestnotification+test3@gmail.com` | April 9, 2027 |
+| `ontariodrivetestnotification+test4@gmail.com` | May 16, 2027 |
+| `ontariodrivetestnotification+test5@gmail.com` | May 17, 2027 |
 
-These accounts exist in the current local database. They are not recreated automatically if that database is deleted or reset.
-
-The app can run a live availability scan manually. While the API is running, every account is also checked hourly. A new matching opening is emailed automatically to the address on that account. Email delivery reuses the existing `check_dates.send_email` function, EmailJS service/template IDs, and server-side `EMAILJS_*` settings from the root `.env`; credentials are never sent to the browser. The EmailJS template should use the existing `user_email` parameter for its recipient field.
-
-This app currently runs on the local machine where it is started. A public release would need a persistent hosted API/database and HTTPS configuration.
+The local test accounts are not recreated automatically if the SQLite database is deleted or reset.
 
 ## Tests
 

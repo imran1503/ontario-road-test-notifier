@@ -156,6 +156,10 @@ def send_email(matches, recipient_email=None, user_name=None):
             {rows_html}
         </tbody>
     </table>
+    <p style="font-family: Arial, sans-serif; color: #243b30;">
+        Review current availability and manage your booking on
+        <a href="https://booking.drivetest.ca/" style="color: #0b4f86; font-weight: bold;">the official DriveTest booking site</a>.
+    </p>
     """
 
     url = "https://api.emailjs.com/api/v1.0/email/send"

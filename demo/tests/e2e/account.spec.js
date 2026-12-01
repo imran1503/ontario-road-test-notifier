@@ -17,6 +17,8 @@ test("sign up, update a manually changed test date, scan, review, export, and si
   await expect(page.getByText("Email setup needed", { exact: true })).toBeVisible();
   await expect(page.locator(".topbar-account")).toHaveClass(/has-email-warning/);
   await page.getByRole("button", { name: "Overview" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /Welcome back, E2E Driver/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Preferences", exact: true }).click();
   await page.getByLabel("BOOKED TEST DATE").fill("2030-10-10");
@@ -25,6 +27,7 @@ test("sign up, update a manually changed test date, scan, review, export, and si
 
   await page.getByRole("button", { name: "Overview" }).click();
   await expect(page.getByText("Oct 10, 2030", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Book or manage on DriveTest" })).toHaveAttribute("href", "https://booking.drivetest.ca/");
   await page.getByRole("button", { name: "Check for earlier dates" }).click();
   await expect(page.getByText("September 22, 2030").first()).toBeVisible();
   await expect(page.getByText("October 15, 2030")).toHaveCount(0);
