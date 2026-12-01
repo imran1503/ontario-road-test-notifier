@@ -1,0 +1,63 @@
+import { spawn } from "node:child_process";
+import { createConnection } from "node:net";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+const apiPort = Number(process.env.ROAD_TEST_API_PORT || 8766);
+const children = [];
+let stopping = false;
+
+function start(command, args) {
+  const child = spawn(command, args, { cwd: root, stdio: "inherit", env: process.env });
+  children.push(child);
+  child.on("error", (error) => {
+    console.error(`Unable to start ${command}: ${error.message}`);
+    stop(1);
+  });
+  child.on("exit", (code) => {
+    if (!stopping && code !== 0) stop(code || 1);
+  });
+  return child;
+}
+
+function stop(code = 0) {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) {
+    if (child.exitCode === null) child.kill();
+  }
+  process.exit(code);
+}
+
+function portIsOpen() {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "127.0.0.1", port: apiPort });
+    socket.setTimeout(400);
+    socket.once("connect", () => { socket.destroy(); resolve(true); });
+    socket.once("error", () => resolve(false));
+    socket.once("timeout", () => { socket.destroy(); resolve(false); });
+  });
+}
+
+async function main() {
+  start(python, ["server.py"]);
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    if (await portIsOpen()) {
+      start(process.execPath, [path.join(root, "node_modules", "vite", "bin", "vite.js"), "--host", "127.0.0.1"]);
+      return;
+    }
+    if (children[0]?.exitCode !== null) {
+      console.error("The Road Test Alert API exited before it could start. Review the Python error above.");
+      return stop(1);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  console.error(`The Road Test Alert API did not start on port ${apiPort}; Vite was not started.`);
+  stop(1);
+}
+
+process.on("SIGINT", () => stop(0));
+process.on("SIGTERM", () => stop(0));
+main();

@@ -1,0 +1,573 @@
+"""Local API for the Road Test Alert web app.
+
+Uses only Python's standard library. Passwords are PBKDF2 hashes, sessions are
+opaque random tokens stored as SHA-256 hashes, and the SQLite database is kept
+under demo/data (git-ignored).
+"""
+
+import ast
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_DIR = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+DATA_DIR = APP_DIR / "data"
+DB_FILE = DATA_DIR / "road_test_alerts.sqlite3"
+CHECKER_FILE = ROOT / "check_dates.py"
+HISTORY_FILE = ROOT / "notified_dates.json"
+FEED_URL = "https://www.roadtestnotify.ca/statistics_data/bookable_dates.json"
+SESSION_COOKIE = "road_test_session"
+SESSION_SECONDS = 60 * 60 * 24 * 30
+PASSWORD_ITERATIONS = 600_000
+SCAN_LOCK = threading.Lock()
+
+
+def load_dot_env():
+    """Load only process settings, without printing or returning secret values."""
+    path = ROOT / ".env"
+    if not path.exists():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+def read_local_defaults():
+    defaults = {"name": "", "locations": [], "license_types": ["G"], "booked_date": ""}
+    try:
+        tree = ast.parse(CHECKER_FILE.read_text(encoding="utf-8"))
+        names = {"MY_NAME": "name", "MY_LOCATIONS": "locations", "MY_LICENSE_TYPES": "license_types", "MY_APPOINTMENT": "booked_date"}
+        config = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id in names:
+                        config[names[target.id]] = ast.literal_eval(node.value)
+        defaults.update(config)
+        formats = ("%b %d %Y", "%B %d, %Y", "%Y-%m-%d")
+        for fmt in formats:
+            try:
+                defaults["booked_date"] = datetime.strptime(defaults["booked_date"], fmt).date().isoformat()
+                break
+            except ValueError:
+                continue
+    except (OSError, SyntaxError, ValueError):
+        pass
+    return defaults
+
+
+def get_db():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(DB_FILE, timeout=15)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA journal_mode = WAL")
+    return connection
+
+
+def init_db():
+    with get_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_salt BLOB NOT NULL,
+            password_hash BLOB NOT NULL,
+            booked_date TEXT NOT NULL,
+            locations_json TEXT NOT NULL,
+            license_types_json TEXT NOT NULL,
+            email_alerts INTEGER NOT NULL DEFAULT 1,
+            last_scan_at TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            location TEXT NOT NULL,
+            test_type TEXT NOT NULL,
+            available_date TEXT NOT NULL,
+            email_status TEXT NOT NULL,
+            found_at TEXT,
+            UNIQUE(user_id, location, test_type, available_date)
+        );
+        CREATE TABLE IF NOT EXISTS legacy_migration (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            user_id INTEGER NOT NULL REFERENCES users(id)
+        );
+        CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(user_id, available_date);
+        """)
+        # Email is the core service: migrate any existing accounts to automatic delivery.
+        db.execute("UPDATE users SET email_alerts=1 WHERE email_alerts=0")
+
+
+def profile_from_row(row):
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "email": row["email"],
+        "bookedDate": row["booked_date"],
+        "locations": json.loads(row["locations_json"]),
+        "licenseTypes": json.loads(row["license_types_json"]),
+        "emailAlerts": bool(row["email_alerts"]),
+        "lastScanAt": row["last_scan_at"],
+    }
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    return salt, derived
+
+
+def parse_feed_date(value):
+    if not value:
+        return None
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def fetch_available_dates():
+    request = urllib.request.Request(
+        FEED_URL,
+        headers={"User-Agent": "OntarioRoadTestAlert/1.0 (+appointment availability checker)"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    rows = []
+    for row in payload.get("rows", []):
+        available_date = parse_feed_date(row.get("availableDateLabel") or row.get("availableDate"))
+        if not available_date:
+            continue
+        rows.append({
+            "location": row.get("testCentre", ""),
+            "testType": row.get("testType", ""),
+            "date": available_date,
+        })
+    return rows
+
+
+def email_credentials_present():
+    return all(os.getenv(key) for key in ("EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY"))
+
+
+def send_email(profile, matches):
+    # Reuse the existing EmailJS implementation and its existing server-side credentials.
+    # Keep the import lazy so API accounts work even when checker-only packages are absent.
+    import check_dates
+
+    check_dates.MY_NAME = profile["name"]
+    existing_format = [{
+        "location": item["location"],
+        "test_type": item["testType"],
+        "date": item["date"],
+    } for item in matches]
+    return check_dates.send_email(existing_format, recipient_email=profile["email"], user_name=profile["name"])
+
+
+def get_matches(profile, available):
+    booked_date = date.fromisoformat(profile["bookedDate"])
+    locations = set(profile["locations"])
+    license_types = set(profile["licenseTypes"])
+    unique = {}
+    for item in available:
+        if item["location"] not in locations or item["testType"] not in license_types:
+            continue
+        if date.fromisoformat(item["date"]) > booked_date:
+            continue
+        key = (item["location"], item["testType"], item["date"])
+        unique[key] = item
+    return sorted(unique.values(), key=lambda item: (item["date"], item["location"]))
+
+
+def scan_user(user_id, available=None):
+    with SCAN_LOCK:
+        if available is None:
+            available = fetch_available_dates()
+        with get_db() as db:
+            user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user:
+                raise ValueError("Account not found.")
+            profile = profile_from_row(user)
+            matches = get_matches(profile, available)
+            scan_time = datetime.now(timezone.utc).isoformat()
+            db.execute("UPDATE users SET last_scan_at=? WHERE id=?", (scan_time, user_id))
+            existing_rows = db.execute(
+                "SELECT location, test_type, available_date, email_status FROM notifications WHERE user_id=?",
+                (user_id,),
+            ).fetchall()
+            existing = {(r["location"], r["test_type"], r["available_date"]): r["email_status"] for r in existing_rows}
+            new_items = [item for item in matches if existing.get((item["location"], item["testType"], item["date"])) not in ("sent", "recorded")]
+            delivery_status = "off"
+            email_error = None
+            if profile["emailAlerts"] and new_items:
+                try:
+                    delivery_status = "sent" if send_email(profile, new_items) else "failed"
+                    if delivery_status == "failed":
+                        email_error = "Email delivery failed. Check the existing EmailJS configuration."
+                except Exception:
+                    delivery_status = "failed"
+                    email_error = "Email delivery failed. Check the server's EmailJS configuration and recipient template."
+            elif profile["emailAlerts"]:
+                delivery_status = "sent"
+            for item in matches:
+                key = (item["location"], item["testType"], item["date"])
+                status = existing.get(key)
+                if status in ("sent", "recorded"):
+                    continue
+                record_status = delivery_status if profile["emailAlerts"] else "recorded"
+                db.execute(
+                    "INSERT INTO notifications(user_id,location,test_type,available_date,email_status,found_at) "
+                    "VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,location,test_type,available_date) "
+                    "DO UPDATE SET email_status=excluded.email_status, found_at=excluded.found_at",
+                    (user_id, item["location"], item["testType"], item["date"], record_status, datetime.now(timezone.utc).isoformat()),
+                )
+            return {
+                "checked": len(available),
+                "matching": len(matches),
+                "new": len(new_items),
+                "emailStatus": delivery_status if new_items else "none",
+                "emailError": email_error,
+                "matches": matches,
+                "scannedAt": scan_time,
+            }
+
+
+def user_notifications(user_id):
+    with get_db() as db:
+        rows = db.execute(
+            "SELECT location,test_type,available_date,email_status,found_at FROM notifications WHERE user_id=? ORDER BY available_date DESC, location",
+            (user_id,),
+        ).fetchall()
+    return [{
+        "location": r["location"],
+        "testType": r["test_type"],
+        "date": r["available_date"],
+        "emailStatus": r["email_status"],
+        "foundAt": r["found_at"],
+    } for r in rows]
+
+
+def import_legacy_history_if_matching(db, user_id, profile):
+    defaults = read_local_defaults()
+    same_profile = (
+        profile["name"] == defaults["name"]
+        and profile["bookedDate"] == defaults["booked_date"]
+        and profile["locations"] == sorted(defaults["locations"])
+        and profile["licenseTypes"] == sorted(defaults["license_types"])
+    )
+    if not same_profile or not HISTORY_FILE.exists():
+        return
+    existing_import = db.execute("SELECT user_id FROM legacy_migration WHERE id=1").fetchone()
+    if existing_import:
+        return
+    try:
+        records = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    for record in records:
+        try:
+            location, test_type, raw_date = record.split("|", 2)
+            available_date = datetime.strptime(raw_date, "%B %d, %Y").date().isoformat()
+        except (ValueError, TypeError):
+            continue
+        if location not in profile["locations"] or test_type not in profile["licenseTypes"] or available_date > profile["bookedDate"]:
+            continue
+        db.execute(
+            "INSERT OR IGNORE INTO notifications(user_id,location,test_type,available_date,email_status,found_at) VALUES(?,?,?,?,?,NULL)",
+            (user_id, location, test_type, available_date, "recorded"),
+        )
+    db.execute("INSERT OR IGNORE INTO legacy_migration(id,user_id) VALUES(1,?)", (user_id,))
+
+
+def expire_sessions():
+    with get_db() as db:
+        db.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
+
+
+class ApiHandler(BaseHTTPRequestHandler):
+    server_version = "RoadTestAlert/1.0"
+
+    def log_message(self, fmt, *args):
+        # Avoid logging email addresses, request bodies, or cookies.
+        if self.path.startswith("/api"):
+            print(f"{self.log_date_time_string()} {self.command} {urlparse(self.path).path}")
+
+    def _json(self, status, payload, headers=None):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        if headers:
+            for key, value in headers.items():
+                self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 64_000:
+            raise ValueError("Request is too large.")
+        if not length:
+            return {}
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def _cookie_header(self, token):
+        secure = "; Secure" if os.getenv("APP_SECURE_COOKIE") == "1" else ""
+        return f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_SECONDS}{secure}"
+
+    def _set_session(self, user_id):
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+        expires = int(time.time()) + SESSION_SECONDS
+        with get_db() as db:
+            db.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", (token_hash, user_id, expires))
+        return self._cookie_header(token)
+
+    def _current_user(self):
+        cookie = SimpleCookie()
+        cookie.load(self.headers.get("Cookie", ""))
+        morsel = cookie.get(SESSION_COOKIE)
+        if not morsel:
+            return None
+        token_hash = hashlib.sha256(morsel.value.encode("ascii", "ignore")).hexdigest()
+        with get_db() as db:
+            row = db.execute(
+                "SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id "
+                "WHERE sessions.token_hash=? AND sessions.expires_at>=?",
+                (token_hash, int(time.time())),
+            ).fetchone()
+        return row
+
+    def _auth_required(self):
+        user = self._current_user()
+        if not user:
+            self._json(401, {"error": "Please sign in to continue."})
+            return None
+        return user
+
+    def _profile_body(self, body):
+        name = str(body.get("name", "")).strip()
+        email = str(body.get("email", "")).strip().lower()
+        booked_date = str(body.get("bookedDate", ""))
+        locations = body.get("locations")
+        license_types = body.get("licenseTypes")
+        email_alerts = True
+        if not name or len(name) > 80:
+            raise ValueError("Enter a name up to 80 characters.")
+        if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+            raise ValueError("Enter a valid email address.")
+        try:
+            date.fromisoformat(booked_date)
+        except (ValueError, TypeError):
+            raise ValueError("Choose a valid booked test date.")
+        allowed_locations = set(load_locations())
+        if not isinstance(locations, list) or not locations or len(locations) > len(allowed_locations):
+            raise ValueError("Choose at least one test centre.")
+        if not isinstance(license_types, list) or not license_types or len(license_types) > 2:
+            raise ValueError("Choose at least one road test type.")
+        if any(not isinstance(item, str) or item not in allowed_locations for item in locations):
+            raise ValueError("Choose a valid test centre.")
+        if any(item not in ("G", "G2") for item in license_types):
+            raise ValueError("Choose G, G2, or both.")
+        return {"name": name, "email": email, "bookedDate": booked_date, "locations": sorted(set(locations)), "licenseTypes": sorted(set(license_types)), "emailAlerts": email_alerts}
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/api/health":
+            return self._json(200, {"ok": True})
+        if path == "/api/config":
+            defaults = read_local_defaults()
+            return self._json(200, {"availableLocations": load_locations(), "emailConfigured": email_credentials_present()})
+        if path == "/api/me":
+            user = self._current_user()
+            return self._json(200, {"user": profile_from_row(user) if user else None})
+        user = self._auth_required()
+        if not user:
+            return
+        if path == "/api/profile":
+            return self._json(200, {"profile": profile_from_row(user)})
+        if path == "/api/notifications":
+            return self._json(200, {"notifications": user_notifications(user["id"])})
+        if path == "/api/email-status":
+            return self._json(200, {"configured": email_credentials_present()})
+        return self._json(404, {"error": "Not found."})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        try:
+            body = self._read_json()
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+            return self._json(400, {"error": "Invalid request data."})
+
+        if path == "/api/auth/register":
+            try:
+                profile = self._profile_body(body)
+                password = body.get("password", "")
+                if not isinstance(password, str) or len(password) < 8 or len(password) > 256:
+                    raise ValueError("Use a password between 8 and 256 characters.")
+                salt, password_hash = hash_password(password)
+                with get_db() as db:
+                    cursor = db.execute(
+                        "INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)",
+                        (profile["name"], profile["email"], salt, password_hash, profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), datetime.now(timezone.utc).isoformat()),
+                    )
+                    user_id = cursor.lastrowid
+                    user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+                    import_legacy_history_if_matching(db, user_id, profile)
+            except sqlite3.IntegrityError:
+                return self._json(409, {"error": "An account with that email already exists. Sign in instead."})
+            except ValueError as error:
+                return self._json(400, {"error": str(error)})
+            return self._json(201, {"user": profile_from_row(user)}, {"Set-Cookie": self._set_session(user_id)})
+
+        if path == "/api/auth/login":
+            email = str(body.get("email", "")).strip().lower()
+            password = body.get("password", "")
+            if not isinstance(password, str) or len(password) > 256:
+                return self._json(401, {"error": "Email or password is incorrect."})
+            with get_db() as db:
+                user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+            if not user:
+                hash_password(password, secrets.token_bytes(16))
+                return self._json(401, {"error": "Email or password is incorrect."})
+            actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), user["password_salt"], PASSWORD_ITERATIONS)
+            if not hmac.compare_digest(actual, user["password_hash"]):
+                return self._json(401, {"error": "Email or password is incorrect."})
+            return self._json(200, {"user": profile_from_row(user)}, {"Set-Cookie": self._set_session(user["id"])})
+
+        if path == "/api/auth/logout":
+            cookie = SimpleCookie()
+            cookie.load(self.headers.get("Cookie", ""))
+            morsel = cookie.get(SESSION_COOKIE)
+            if morsel:
+                token_hash = hashlib.sha256(morsel.value.encode("ascii", "ignore")).hexdigest()
+                with get_db() as db:
+                    db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+            return self._json(200, {"ok": True}, {"Set-Cookie": f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+
+        user = self._auth_required()
+        if not user:
+            return
+        if path == "/api/scan":
+            try:
+                result = scan_user(user["id"])
+            except urllib.error.HTTPError as error:
+                return self._json(502, {"error": f"Availability source returned HTTP {error.code}. Try again later."})
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                return self._json(502, {"error": "Could not reach the availability source. Check your connection and try again."})
+            except RuntimeError as error:
+                return self._json(502, {"error": str(error)})
+            return self._json(200, result)
+        return self._json(404, {"error": "Not found."})
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        user = self._auth_required()
+        if not user:
+            return
+        if path != "/api/profile":
+            return self._json(404, {"error": "Not found."})
+        try:
+            profile = self._profile_body(self._read_json())
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
+            return self._json(400, {"error": str(error) or "Invalid profile."})
+        try:
+            with get_db() as db:
+                db.execute(
+                    "UPDATE users SET name=?,email=?,booked_date=?,locations_json=?,license_types_json=?,email_alerts=? WHERE id=?",
+                    (profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), user["id"]),
+                )
+                row = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        except sqlite3.IntegrityError:
+            return self._json(409, {"error": "That email address is already used by another account."})
+        return self._json(200, {"profile": profile_from_row(row)})
+
+
+def load_locations():
+    try:
+        tree = ast.parse(CHECKER_FILE.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                if any(isinstance(target, ast.Name) and target.id == "ALL_LOCATIONS" for target in node.targets):
+                    return ast.literal_eval(node.value)
+    except (OSError, SyntaxError, ValueError):
+        pass
+    return []
+
+
+def scheduled_scans():
+    interval = int(os.getenv("ROAD_TEST_SCAN_INTERVAL", "7200"))
+    while True:
+        time.sleep(max(60, interval))
+        try:
+            available = fetch_available_dates()
+        except Exception:
+            continue
+        with get_db() as db:
+            users = db.execute("SELECT id FROM users WHERE email_alerts=1").fetchall()
+        for user in users:
+            try:
+                scan_user(user["id"], available)
+            except Exception:
+                continue
+
+
+def main():
+    load_dot_env()
+    init_db()
+    expire_sessions()
+    host = os.getenv("ROAD_TEST_API_HOST", "127.0.0.1")
+    port = int(os.getenv("ROAD_TEST_API_PORT", "8766"))
+    threading.Thread(target=scheduled_scans, name="road-test-scheduler", daemon=True).start()
+    server = ThreadingHTTPServer((host, port), ApiHandler)
+    print(f"Road Test Alert API listening on http://{host}:{port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

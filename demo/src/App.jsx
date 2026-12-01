@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
-import { demoData } from "../sample-data.js";
+import { useEffect, useMemo, useState } from "react";
 
-const profile = demoData.profile;
-const appointmentLabel = (iso, options = { year: "numeric", month: "long", day: "numeric" }) =>
-  new Intl.DateTimeFormat("en-CA", { ...options, timeZone: "UTC" }).format(new Date(`${iso}T12:00:00Z`));
+const API = "/api";
+const dateLabel = (iso, options = { year: "numeric", month: "long", day: "numeric" }) => {
+  if (!iso) return "Not set";
+  return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: "UTC" }).format(new Date(`${iso}T12:00:00Z`));
+};
 
 const icons = {
   overview: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
@@ -19,149 +20,229 @@ const icons = {
   check: <><path d="m5 12 4 4L19 6"/></>,
   arrow: <><path d="M5 12h14m-6-6 6 6-6 6"/></>,
 };
-
 function Icon({ name, size = 18 }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg>;
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(`${API}${path}`, {
+    credentials: "same-origin",
+    ...options,
+    headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers },
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "The request could not be completed.");
+  return payload;
 }
 
 function StatCard({ label, value, foot, icon, accent = false }) {
   return <article className={`stat-card ${accent ? "stat-card-accent" : ""}`}><div className="stat-label">{label}<span className="stat-icon"><Icon name={icon}/></span></div><strong className="stat-value">{value}</strong><span className="stat-foot">{foot}</span></article>;
 }
 
-function AlertTable({ rows, onPreview, compact = false }) {
-  return <div className="table-scroll"><table className="alert-table"><thead><tr><th>TEST DATE</th><th>TEST CENTRE</th><th>TYPE</th><th>HISTORY</th><th aria-label="Actions"></th></tr></thead><tbody>
-    {rows.length ? rows.map((row) => <tr key={row.id}>
-      <td><strong>{appointmentLabel(row.date)}</strong><span className="date-note">Earlier than {appointmentLabel(profile.bookedDate, { month: "short", day: "numeric" })}</span></td>
-      <td><span className="centre-name"><span className="centre-dot"><Icon name="pin" size={14}/></span>{row.location}</span></td>
-      <td><span className="license-tag">{row.type}</span></td>
-      <td><span className="history-tag"><span/>Recorded</span></td>
-      <td><button className="row-link" onClick={() => onPreview(row)}>Preview email</button></td>
-    </tr>) : <tr><td colSpan="5" className="empty-table">No saved records match these filters.</td></tr>}
-  </tbody></table>{compact && rows.length > 5 && <div className="table-bottom-note">Showing the latest 5 matching records.</div>}</div>;
-}
-
-function EmailPreview({ appointment, onClose }) {
-  if (!appointment) return null;
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <section className="email-modal" role="dialog" aria-modal="true" aria-labelledby="email-title">
-      <div className="modal-top"><span className="email-label">EMAIL PREVIEW · NOT SENT</span><button className="icon-button" onClick={onClose} aria-label="Close preview"><Icon name="close"/></button></div>
-      <div className="mail-illustration"><Icon name="mail" size={23}/></div>
-      <h2 id="email-title">An earlier G test date is available</h2>
-      <p className="email-greeting">Hello {profile.name}, an earlier appointment was recorded in your notification history. Check the official booking site to confirm current availability.</p>
-      <div className="email-details"><div><span>TEST CENTRE</span><strong>{appointment.location}</strong></div><div><span>TEST TYPE</span><strong>{appointment.type}</strong></div><div><span>AVAILABLE DATE</span><strong>{appointmentLabel(appointment.date)}</strong></div></div>
-      <div className="email-notice">Local preview only. No email was sent, no booking was changed, and this date is historical sample data.</div>
-      <button className="primary-button modal-done" onClick={onClose}>Done</button>
-    </section>
+function SelectedLocations({ locations }) {
+  return <div className="selected-locations" aria-live="polite">
+    <strong>{locations.length ? `Selected centres (${locations.length})` : "No centres selected"}</strong>
+    {locations.length ? <div className="selected-location-list">{locations.map((location) => <span className="selected-location-chip" key={location}>{location}</span>)}</div> : <span className="selected-location-empty">Choose at least one centre.</span>}
   </div>;
 }
 
-function Overview({ rows, onPreview, onHistory, onReplay, filters }) {
-  const recentRows = rows.slice(0, 5);
+function AlertTable({ rows, onPreview }) {
+  const statuses = { sent: "Email sent", recorded: "Saved", failed: "Email failed", none: "Saved" };
+  return <div className="table-scroll"><table className="alert-table"><thead><tr><th>TEST DATE</th><th>TEST CENTRE</th><th>TYPE</th><th>STATUS</th><th aria-label="Actions"></th></tr></thead><tbody>
+    {rows.length ? rows.map((row) => <tr key={row.id}>
+      <td><strong>{dateLabel(row.date)}</strong><span className="date-note">{row.foundAt ? `Found ${dateLabel(row.foundAt.slice(0, 10), { month: "short", day: "numeric" })}` : "Imported from saved history"}</span></td>
+      <td><span className="centre-name"><span className="centre-dot"><Icon name="pin" size={14}/></span>{row.location}</span></td>
+      <td><span className="license-tag">{row.testType}</span></td>
+      <td><span className={`history-tag status-${row.emailStatus || "recorded"}`}><span/>{statuses[row.emailStatus] || "Saved"}</span></td>
+      <td><button className="row-link" onClick={() => onPreview(row)}>View alert</button></td>
+    </tr>) : <tr><td colSpan="5" className="empty-table">No matching appointments in your alert history yet. Run a scan to check availability.</td></tr>}
+  </tbody></table></div>;
+}
+
+function AuthPage({ config, onAuth }) {
+  const [mode, setMode] = useState("register");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [locationSearch, setLocationSearch] = useState("");
+  const defaults = config?.defaults || {};
+  const locations = config?.availableLocations || [];
+  const [form, setForm] = useState({
+    name: defaults.name || "", email: "", password: "", confirmPassword: "", bookedDate: defaults.bookedDate || "",
+    locations: defaults.locations || [], licenseTypes: defaults.licenseTypes || ["G"], emailAlerts: true,
+  });
+  const filteredLocations = locations.filter((location) => location.toLowerCase().includes(locationSearch.toLowerCase()));
+
+  function update(key, value) { setForm((old) => ({ ...old, [key]: value })); }
+  function toggleList(key, value) {
+    setForm((old) => ({ ...old, [key]: old[key].includes(value) ? old[key].filter((item) => item !== value) : [...old[key], value] }));
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true); setError("");
+    try {
+      if (mode === "register" && form.password !== form.confirmPassword) throw new Error("The passwords do not match.");
+      const payload = mode === "register" ? form : { email: form.email, password: form.password };
+      const result = await api(`/auth/${mode}`, { method: "POST", body: JSON.stringify(payload) });
+      onAuth(result.user);
+    } catch (requestError) { setError(requestError.message); }
+    finally { setBusy(false); }
+  }
+
+  return <main className="auth-page"><section className="auth-intro"><a className="auth-brand" href="#home"><span className="brand-mark"><Icon name="check" size={22}/></span><span><strong>ROAD TEST ALERT</strong><small>ONTARIO</small></span></a><div className="auth-message"><p className="eyebrow">EARLIER APPOINTMENTS, LESS WAITING</p><h1>Keep an eye out<br/>for a sooner test.</h1><p>Set your test preferences. We’ll check for earlier dates and email you when one matches.</p><div className="auth-points"><span><Icon name="check" size={15}/> Your centres and test type</span><span><Icon name="check" size={15}/> Automatic email alerts for new matches</span><span><Icon name="check" size={15}/> You stay in control of rebooking</span></div></div><span className="auth-footer">ROAD TEST ALERT · ONTARIO</span></section>
+    <section className="auth-form-wrap"><form className="auth-form" onSubmit={submit}><div className="auth-form-heading"><p className="eyebrow">YOUR ROAD TEST ACCOUNT</p><h2>{mode === "register" ? "Create your account" : "Welcome back"}</h2><p>{mode === "register" ? "Save your preferences and start checking for earlier openings." : "Sign in to see your alert history and settings."}</p></div>
+      {mode === "register" && <label className="form-field"><span>YOUR NAME</span><input value={form.name} onChange={(event) => update("name", event.target.value)} autoComplete="name" maxLength="80" required/></label>}
+      <label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" maxLength="254" required/></label>
+      <label className="form-field"><span>PASSWORD</span><input type="password" value={form.password} onChange={(event) => update("password", event.target.value)} autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 8 : 1} maxLength="256" required/><small>{mode === "register" ? "Use at least 8 characters. No symbol or number is required." : "Enter your account password."}</small></label>
+      {mode === "register" && <label className="form-field"><span>CONFIRM PASSWORD</span><input type="password" value={form.confirmPassword} onChange={(event) => update("confirmPassword", event.target.value)} autoComplete="new-password" minLength="8" maxLength="256" required/></label>}
+      {mode === "register" && <>
+        <label className="form-field"><span>BOOKED TEST DATE</span><input type="date" value={form.bookedDate} onChange={(event) => update("bookedDate", event.target.value)} required/></label>
+        <fieldset className="choice-group"><legend>ROAD TEST TYPE</legend>{["G", "G2"].map((type) => <label key={type} className="check-option"><input type="checkbox" checked={form.licenseTypes.includes(type)} onChange={() => toggleList("licenseTypes", type)}/><span>{type}</span></label>)}</fieldset>
+        <fieldset className="location-fieldset"><legend>TEST CENTRES</legend><div className="location-search-wrap"><input className="location-search" value={locationSearch} onChange={(event) => setLocationSearch(event.target.value)} placeholder="Find a centre" aria-label="Find a test centre"/>{locationSearch && <button className="location-search-clear" type="button" onClick={() => setLocationSearch("")} aria-label="Clear test centre search">×</button>}</div><div className="location-options">{filteredLocations.map((location) => <label key={location} className="check-option"><input type="checkbox" checked={form.locations.includes(location)} onChange={() => toggleList("locations", location)}/><span>{location}</span></label>)}</div><SelectedLocations locations={form.locations}/></fieldset>
+        <div className={`email-required-note ${config?.emailConfigured ? "ready" : "needs-setup"}`}><span className="email-required-icon"><Icon name="mail" size={17}/></span><span><strong>Automatic email alerts</strong><small>{config?.emailConfigured ? "New matching openings will be emailed to your account address." : "Email delivery needs to be configured on the server before alerts can be sent."}</small></span></div>
+      </>}
+      {error && <div className="form-error" role="alert">{error}</div>}
+      {!config && <div className="form-error" role="alert">Connecting to the account service…</div>}
+      <button className="primary-button auth-submit" disabled={busy || !config}>{busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}</button>
+      <p className="auth-switch">{mode === "register" ? "Already have an account?" : "New to Road Test Alert?"} <button type="button" onClick={() => { setError(""); setMode(mode === "register" ? "login" : "register"); }}> {mode === "register" ? "Sign in" : "Create an account"}</button></p>
+      <p className="auth-security">Your password is securely hashed on the server. Account settings are stored separately for each user.</p>
+    </form></section></main>;
+}
+
+function EmailPreview({ appointment, onClose, user }) {
+  if (!appointment) return null;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="email-modal" role="dialog" aria-modal="true" aria-labelledby="email-title">
+    <div className="modal-top"><span className="email-label">APPOINTMENT ALERT</span><button className="icon-button" onClick={onClose} aria-label="Close alert"><Icon name="close"/></button></div><div className="mail-illustration"><Icon name="mail" size={23}/></div>
+    <h2 id="email-title">An earlier G test date is available</h2><p className="email-greeting">Hello {user.name}, an appointment matching your preferences was found. Check DriveTest for current availability before making any changes.</p>
+    <div className="email-details"><div><span>TEST CENTRE</span><strong>{appointment.location}</strong></div><div><span>TEST TYPE</span><strong>{appointment.testType}</strong></div><div><span>AVAILABLE DATE</span><strong>{dateLabel(appointment.date)}</strong></div></div>
+    <div className="email-notice">Use the official DriveTest booking service to review the opening and manage your appointment.</div><button className="primary-button modal-done" onClick={onClose}>Close</button>
+  </section></div>;
+}
+
+function Overview({ user, notifications, onScan, onPreview, onHistory, scanning, emailConfigured }) {
+  const date = user.bookedDate;
+  const lastScan = user.lastScanAt ? new Intl.DateTimeFormat("en-CA", { dateStyle: "medium", timeStyle: "short" }).format(new Date(user.lastScanAt)) : "Not scanned yet";
   return <>
-    <div className="page-heading"><div><p className="eyebrow">YOUR SAVED PROFILE <span>/</span> OVERVIEW</p><h1>Welcome back, {profile.name}<span className="sparkle">✳</span></h1><p className="heading-copy">Your booked G test is <strong>{appointmentLabel(profile.bookedDate)}</strong>. Here’s what the notifier has recorded.</p></div><button className="primary-button" onClick={onReplay}><Icon name="refresh"/>Replay saved scan</button></div>
-    <div className="status-banner"><span className="status-indicator"/><strong>Local history loaded</strong><span className="status-separator"/><span>Snapshot <b>{appointmentLabel(demoData.snapshotDate)}</b></span><span className="banner-spacer"/><span className="source-label"><i/> From your saved files</span></div>
-    <div className="stats-grid"><StatCard label="RECORDED ALERTS" value={demoData.notifications.length} foot="Earlier test dates in saved history" icon="history" accent/><StatCard label="BOOKED ROAD TEST" value={appointmentLabel(profile.bookedDate, { month: "short", day: "numeric" })} foot="G class · saved cutoff date" icon="calendar"/><StatCard label="YOUR SEARCH FILTERS" value={`${profile.locations.length} centres`} foot={`${profile.licenseTypes.join(" + ")} test · ${profile.locations.join(" + ")}`} icon="pin"/></div>
-    <section className="content-card"><div className="section-heading"><div><p className="eyebrow">FROM YOUR REPOSITORY</p><h2>Recent alert history <span className="count-badge">{rows.length}</span></h2><p>Earlier test dates recorded for your saved filters.</p></div><button className="quiet-button" onClick={onHistory}>View all alerts <Icon name="arrow" size={15}/></button></div><AlertTable rows={recentRows} onPreview={onPreview} compact/></section>
-    <section className="flow-card"><div className="flow-heading"><span className="flow-icon"><Icon name="process"/></span><div><p className="eyebrow">HOW THE AUTOMATION WORKS</p><h2>Filter. Compare. Notify once.</h2></div></div><div className="flow-steps"><div><b>01</b><span>Check available<br/>appointments</span></div><i/><div><b>02</b><span>Compare with booked<br/>test date</span></div><i/><div><b>03</b><span>Skip saved alerts<br/>and notify once</span></div></div></section>
-    <p className="scope-note">This page uses a local snapshot of your saved settings and notification history. It does not show current DriveTest availability.</p>
+    <div className="page-heading"><div><p className="eyebrow">YOUR ACCOUNT <span>/</span> OVERVIEW</p><h1>Welcome back, {user.name}<span className="sparkle">✳</span></h1><p className="heading-copy">Your booked {user.licenseTypes.join(" / ")} test is <strong>{dateLabel(date)}</strong>. We’ll look for earlier dates at your selected centres.</p></div><button className="primary-button" onClick={onScan} disabled={scanning}><Icon name="refresh"/>{scanning ? "Checking availability…" : "Check for earlier dates"}</button></div>
+    <div className="status-banner"><span className="status-indicator"/><strong>Account active</strong><span className="status-separator"/><span>Last scan <b>{lastScan}</b></span><span className="banner-spacer"/><span className={`source-label ${emailConfigured ? "source-ready" : ""}`}><i/>{emailConfigured ? "Automatic email alerts ready" : "Email service needs setup"}</span></div>
+    <div className="stats-grid"><StatCard label="MATCHING ALERTS" value={notifications.length} foot="Saved for this account" icon="history" accent/><StatCard label="BOOKED ROAD TEST" value={dateLabel(date, { month: "short", day: "numeric" })} foot={`${user.licenseTypes.join(" + ")} class · your cutoff date`} icon="calendar"/><StatCard label="SEARCH CENTRES" value={`${user.locations.length} ${user.locations.length === 1 ? "centre" : "centres"}`} foot={`${user.licenseTypes.join(" + ")} test · ${user.locations.join(" + ")}`} icon="pin"/></div>
+    <section className="content-card"><div className="section-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Recent alert history <span className="count-badge">{notifications.length}</span></h2><p>Openings found by your scans and saved to your account.</p></div><button className="quiet-button" onClick={onHistory}>View all alerts <Icon name="arrow" size={15}/></button></div><AlertTable rows={notifications.slice(0, 5)} onPreview={onPreview}/>{notifications.length > 5 && <div className="table-bottom-note">Showing the five most recent records.</div>}</section>
+    <section className="flow-card"><div className="flow-heading"><span className="flow-icon"><Icon name="process"/></span><div><p className="eyebrow">YOUR NOTIFICATION SERVICE</p><h2>Filter. Compare. Notify.</h2></div></div><div className="flow-steps"><div><b>01</b><span>Check available<br/>appointments</span></div><i/><div><b>02</b><span>Compare with booked<br/>test date</span></div><i/><div><b>03</b><span>Save a new match<br/>and email if enabled</span></div></div></section>
   </>;
 }
 
-function History({ rows, onPreview, filter, setFilter, search, setSearch, onExport }) {
-  return <>
-    <div className="page-heading"><div><p className="eyebrow">YOUR SAVED PROFILE <span>/</span> ALERT HISTORY</p><h1>Notification history</h1><p className="heading-copy">These records come from <strong>{demoData.sourceFile}</strong> and are shown in chronological order.</p></div><button className="secondary-button" onClick={onExport}><Icon name="download"/>Download CSV</button></div>
-    <div className="history-toolbar"><label className="search-field"><span className="search-glyph">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search date or centre" aria-label="Search alert history"/></label><label className="select-wrap"><span>TEST CENTRE</span><select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All centres</option>{profile.locations.map((location) => <option key={location}>{location}</option>)}</select></label><span className="results-count">{rows.length} {rows.length === 1 ? "record" : "records"}</span></div>
-    <section className="content-card history-card"><div className="section-heading"><div><p className="eyebrow">SAVED ALERT IDS</p><h2>Earlier appointment dates</h2><p>Entries are deduplicated by centre, test type, and date.</p></div><span className="history-total"><Icon name="check" size={15}/> Saved snapshot</span></div><AlertTable rows={rows} onPreview={onPreview}/><div className="card-footnote">The source file stores alert IDs, not delivery timestamps. “Recorded” means the appointment key is present in that file.</div></section>
+function History({ notifications, onPreview, filter, setFilter, search, setSearch, user }) {
+  return <><div className="page-heading"><div><p className="eyebrow">YOUR ACCOUNT <span>/</span> ALERT HISTORY</p><h1>Notification history</h1><p className="heading-copy">Review matches found by your account’s scans.</p></div></div>
+    <div className="history-toolbar"><label className="search-field"><span className="search-glyph">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search date or centre" aria-label="Search alert history"/></label><label className="select-wrap"><span>TEST CENTRE</span><select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All centres</option>{user.locations.map((location) => <option key={location}>{location}</option>)}</select></label><span className="results-count">{notifications.length} {notifications.length === 1 ? "record" : "records"}</span></div>
+    <section className="content-card history-card"><div className="section-heading"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Earlier appointment dates</h2><p>Each location, test type, and date is stored once for your account.</p></div><span className="history-total"><Icon name="check" size={15}/> Private to your account</span></div><AlertTable rows={notifications} onPreview={onPreview}/></section>
   </>;
 }
 
-function Settings() {
-  return <>
-    <div className="page-heading"><div><p className="eyebrow">YOUR SAVED PROFILE <span>/</span> PREFERENCES</p><h1>Search preferences</h1><p className="heading-copy">These settings are read from <strong>check_dates.py</strong> for this presentation snapshot.</p></div></div>
-    <section className="content-card settings-card"><div className="section-heading"><div><p className="eyebrow">MATCHING RULES</p><h2>What the notifier looks for</h2><p>These are read-only values from the existing script.</p></div><span className="read-only-badge">READ ONLY</span></div><div className="preference-grid"><article><span className="preference-icon"><Icon name="overview"/></span><div><span>PROFILE NAME</span><strong>{profile.name}</strong></div></article><article><span className="preference-icon"><Icon name="calendar"/></span><div><span>BOOKED TEST DATE</span><strong>{appointmentLabel(profile.bookedDate)}</strong></div></article><article><span className="preference-icon"><Icon name="pin"/></span><div><span>TEST CENTRES</span><strong>{profile.locations.join(", ")}</strong></div></article><article><span className="preference-icon"><Icon name="history"/></span><div><span>LICENCE TYPES</span><strong>{profile.licenseTypes.join(", ")}</strong></div></article></div><p className="settings-warning">The app is a presentation demo. It does not write back to your Python configuration or change how the GitHub Action runs.</p></section>
-    <section className="content-card flow-detail-card"><div className="section-heading"><div><p className="eyebrow">CURRENT DEDUPLICATION KEY</p><h2>One alert per unique opening</h2><p>The existing script builds a key from these three values:</p></div></div><div className="key-example"><code>location</code><span>+</span><code>test type</code><span>+</span><code>available date</code></div></section>
-  </>;
+function ProfileEditor({ user, emailConfigured, locations, onSave }) {
+  const [form, setForm] = useState(user);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  function update(key, value) { setForm((old) => ({ ...old, [key]: value })); }
+  function toggle(key, value) { setForm((old) => ({ ...old, [key]: old[key].includes(value) ? old[key].filter((item) => item !== value) : [...old[key], value] })); }
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError(""); setMessage("");
+    try { const result = await api("/profile", { method: "PUT", body: JSON.stringify(form) }); onSave(result.profile); setMessage("Your preferences have been saved."); }
+    catch (requestError) { setError(requestError.message); }
+    finally { setBusy(false); }
+  }
+  return <form className="content-card settings-card" onSubmit={submit}><div className="section-heading"><div><p className="eyebrow">ACCOUNT SETTINGS</p><h2>Your search preferences</h2><p>Changes apply to your next availability scan.</p></div><span className="read-only-badge">PRIVATE ACCOUNT</span></div>
+    <div className="profile-form-grid"><label className="form-field"><span>NAME</span><input value={form.name} maxLength="80" onChange={(event) => update("name", event.target.value)} required/></label><label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} required/></label><label className="form-field"><span>BOOKED TEST DATE</span><input type="date" value={form.bookedDate} onChange={(event) => update("bookedDate", event.target.value)} required/></label>
+    <fieldset className="choice-group"><legend>ROAD TEST TYPE</legend>{["G", "G2"].map((type) => <label key={type} className="check-option"><input type="checkbox" checked={form.licenseTypes.includes(type)} onChange={() => toggle("licenseTypes", type)}/><span>{type}</span></label>)}</fieldset>
+    <fieldset className="location-fieldset settings-locations"><legend>TEST CENTRES</legend><div className="location-options compact-locations">{locations.map((location) => <label key={location} className="check-option"><input type="checkbox" checked={form.locations.includes(location)} onChange={() => toggle("locations", location)}/><span>{location}</span></label>)}</div><SelectedLocations locations={form.locations}/></fieldset></div>
+    <div className={`email-required-note settings-email-note ${emailConfigured ? "ready" : "needs-setup"}`}><span className="email-required-icon"><Icon name="mail" size={17}/></span><span><strong>Automatic email alerts</strong><small>{emailConfigured ? `New matching openings are emailed to ${form.email}.` : "Email delivery needs to be configured on the server before alerts can be sent."}</small></span></div>
+    {error && <div className="form-error" role="alert">{error}</div>}{message && <div className="form-success" role="status">{message}</div>}
+    <div className="settings-actions"><span className="settings-hint">Every new matching opening is emailed to your account address.</span><button className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save preferences"}</button></div>
+  </form>;
 }
 
-function HowItWorks() {
-  const steps = [
-    ["01", "Fetch the availability feed", "A GitHub Actions run requests the public bookable dates data."],
-    ["02", "Apply your saved preferences", "Only Barrie or Orillia dates for your G test are kept."],
-    ["03", "Compare with the booked test", "A date after October 20, 2026 is outside this profile’s target window."],
-    ["04", "Remember and notify once", "The location, test type, and date key is saved to prevent repeating the same alert."],
-  ];
-  return <>
-    <div className="page-heading"><div><p className="eyebrow">A CLEAR LOOK AT THE PROCESS</p><h1>How the alert works</h1><p className="heading-copy">A small automation that helps a learner notice an earlier opening.</p></div></div>
-    <section className="content-card process-card"><div className="section-heading"><div><p className="eyebrow">FROM CHECK TO EMAIL</p><h2>Four simple steps</h2><p>The flow shown here follows the current repository implementation.</p></div><span className="read-only-badge">CONCEPT WALKTHROUGH</span></div><div className="process-list">{steps.map(([number, title, description]) => <article key={number}><span className="process-number">{number}</span><div><h3>{title}</h3><p>{description}</p></div><span className="process-complete"><Icon name="check" size={15}/></span></article>)}</div><div className="process-disclaimer">The live checker and email sender remain in the existing Python and GitHub Actions workflow. This React app reads a local data snapshot for demonstration.</div></section>
-  </>;
+function HowItWorks({ user }) {
+  const steps = [["01", "Check appointment availability", "A scan requests the current public bookable-date feed."], ["02", "Match your preferences", `Only ${user.licenseTypes.join(" / ")} tests at ${user.locations.join(" or ")} are considered.`], ["03", "Compare with your booked date", `Dates after ${dateLabel(user.bookedDate)} are outside your target window.`], ["04", "Save a new match and notify", "Each opening is stored once for your account. Email is sent only when you enable alerts."]];
+  return <><div className="page-heading"><div><p className="eyebrow">YOUR NOTIFICATION SERVICE</p><h1>How the alerts work</h1><p className="heading-copy">A check runs against your profile, then keeps only relevant earlier dates.</p></div></div><section className="content-card process-card"><div className="section-heading"><div><p className="eyebrow">FROM CHECK TO EMAIL</p><h2>Four steps</h2><p>The app applies your saved settings on every scan.</p></div></div><div className="process-list">{steps.map(([number, title, description]) => <article key={number}><span className="process-number">{number}</span><div><h3>{title}</h3><p>{description}</p></div><span className="process-complete"><Icon name="check" size={15}/></span></article>)}</div></section></>;
 }
 
 export function App() {
+  const [config, setConfig] = useState(null);
+  const [user, setUser] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [emailConfigured, setEmailConfigured] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [connectionError, setConnectionError] = useState("");
   const [view, setView] = useState("overview");
-  const [filter, setFilter] = useState("all");
+  const [locationFilter, setLocationFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [preview, setPreview] = useState(null);
   const [toast, setToast] = useState(null);
-  const matched = useMemo(() => demoData.notifications
-    .map((item) => ({ ...item, id: `${item.location}|${item.type}|${item.date}` }))
-    .filter((item) => filter === "all" || item.location === filter)
-    .filter((item) => {
-      const query = search.trim().toLowerCase();
-      return !query || item.location.toLowerCase().includes(query) || item.date.includes(query) || appointmentLabel(item.date).toLowerCase().includes(query);
-    })
-    .sort((a, b) => a.date.localeCompare(b.date)), [filter, search]);
+  const [scanning, setScanning] = useState(false);
+
+  async function loadAccount(currentUser) {
+    setUser(currentUser);
+    const [history, emailState] = await Promise.all([api("/notifications"), api("/email-status")]);
+    setNotifications(history.notifications);
+    setEmailConfigured(emailState.configured);
+  }
+
+  useEffect(() => {
+    Promise.all([api("/config"), api("/me")]).then(async ([appConfig, me]) => {
+      setConfig(appConfig);
+      if (me.user) await loadAccount(me.user);
+    }).catch((error) => setConnectionError(error.message || "Cannot connect to the account service."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const filtered = useMemo(() => notifications.filter((item) => (locationFilter === "all" || item.location === locationFilter) && (!search.trim() || `${item.location} ${item.date} ${dateLabel(item.date)}`.toLowerCase().includes(search.trim().toLowerCase()))), [notifications, locationFilter, search]);
 
   function announce(title, message) {
     setToast({ title, message });
     window.clearTimeout(announce.timer);
-    announce.timer = window.setTimeout(() => setToast(null), 6000);
+    announce.timer = window.setTimeout(() => setToast(null), 6500);
   }
 
-  function replayScan() {
-    const matching = demoData.notifications.filter((item) => profile.locations.includes(item.location) && profile.licenseTypes.includes(item.type) && item.date <= profile.bookedDate);
-    const remembered = new Set(demoData.notifications.map((item) => `${item.location}|${item.type}|${item.date}`));
-    const duplicateCount = matching.filter((item) => remembered.has(`${item.location}|${item.type}|${item.date}`)).length;
-    announce("Saved scan replayed", `${duplicateCount} matching records are already in history · 0 new alerts · no live scan or email.`);
+  async function signOut() {
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    setUser(null); setNotifications([]); setView("overview"); setToast(null);
   }
 
-  function exportCsv() {
-    const quote = (value) => `"${String(value).replaceAll('"', '""')}"`;
-    const lines = [["date", "location", "test_type", "history_status"], ...matched.map((item) => [item.date, item.location, item.type, "recorded"])];
-    const blob = new Blob([lines.map((row) => row.map(quote).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "road-test-notification-history.csv";
-    anchor.click();
+  async function runScan() {
+    setScanning(true); setToast(null);
+    try {
+      const result = await api("/scan", { method: "POST", body: "{}" });
+      const history = await api("/notifications");
+      const me = await api("/me");
+      setNotifications(history.notifications);
+      if (me.user) setUser(me.user);
+      if (!result.new) announce("Scan complete", `${result.checked} openings checked · no new earlier matches found.`);
+      else if (result.emailStatus === "sent") announce("Earlier dates found", `${result.new} new match${result.new === 1 ? "" : "es"} · email alert sent.`);
+      else if (result.emailStatus === "failed") announce("Matches found, email failed", result.emailError || `${result.new} new match${result.new === 1 ? "" : "es"} saved. Check email setup.`);
+      else announce("Earlier dates found", `${result.new} new match${result.new === 1 ? "" : "es"} saved to your account.`);
+    } catch (error) { announce("Scan could not finish", error.message); }
+    finally { setScanning(false); }
+  }
+
+  async function exportCsv() {
+    const escape = (value) => `"${String(value).replaceAll('"', '""')}"`;
+    const lines = [["date", "location", "test_type", "email_status"], ...filtered.map((item) => [item.date, item.location, item.testType, item.emailStatus])];
+    const blob = new Blob([lines.map((row) => row.map(escape).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement("a");
+    anchor.href = url; anchor.download = "road-test-alert-history.csv"; anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    announce("CSV downloaded", `${matched.length} filtered records exported to your device.`);
   }
 
-  const navItems = [
-    ["overview", "Overview", "overview"],
-    ["history", "Alert history", "history"],
-    ["settings", "Preferences", "settings"],
-    ["process", "How it works", "process"],
-  ];
+  if (loading) return <div className="loading-screen"><span className="loading-mark"><Icon name="refresh"/></span><p>Connecting to Road Test Alert…</p></div>;
+  if (!user) return <><AuthPage config={config} onAuth={(newUser) => loadAccount(newUser).catch((error) => setConnectionError(error.message))}/>{(connectionError || toast) && <div className="auth-error" role="alert">{connectionError || toast?.message}</div>}</>;
+  const navItems = [["overview", "Overview", "overview"], ["history", "Alert history", "history"], ["settings", "Preferences", "settings"], ["process", "How it works", "process"]];
 
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <a className="brand" href="#overview" onClick={() => setView("overview")}><span className="brand-mark"><span><Icon name="check" size={22}/></span></span><span><strong>ROAD TEST ALERT</strong><small>ONTARIO · DEMO</small></span></a>
-      <div className="sidebar-label">WORKSPACE</div>
-      <nav className="side-nav" aria-label="Main navigation">{navItems.map(([id, label, icon]) => <button key={id} className={`nav-item ${view === id ? "active" : ""}`} onClick={() => setView(id)}><Icon name={icon}/><span>{label}</span>{id === "history" && <b>{demoData.notifications.length}</b>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="sidebar-note"><span className="sidebar-note-icon"><Icon name="mail" size={16}/></span><div><strong>Email alerts</strong><small>Configured in GitHub Action</small></div><span className="configured-dot"/></div><div className="profile-chip"><span className="profile-avatar">{profile.name[0].toUpperCase()}</span><span><strong>{profile.name}</strong><small>G road test · Ontario</small></span><span className="profile-more">···</span></div></div>
-    </aside>
-    <main className="main-panel">
-      <header className="app-topbar"><div className="mobile-brand"><span className="brand-mark"><span><Icon name="check" size={20}/></span></span><strong>ROAD TEST ALERT</strong></div><div className="topbar-crumb"><span>DEMO ACCOUNT</span><b>/</b>{navItems.find(([id]) => id === view)?.[1].toUpperCase()}</div><div className="topbar-right"><span className="local-badge"><i/> LOCAL DATA</span><button className="help-button" onClick={() => setView("process")} aria-label="Show how it works">?</button></div></header>
-      <div className="main-content">
-        {view === "overview" && <Overview rows={matched} onPreview={setPreview} onHistory={() => setView("history")} onReplay={replayScan} filters={filter}/>}
-        {view === "history" && <History rows={matched} onPreview={setPreview} filter={filter} setFilter={setFilter} search={search} setSearch={setSearch} onExport={exportCsv}/>}
-        {view === "settings" && <Settings/>}
-        {view === "process" && <HowItWorks/>}
-      </div>
-      <footer className="app-footer"><span>ROAD TEST ALERT · LOCAL PRESENTATION DEMO</span><span>Historical sample data · Not affiliated with DriveTest or the Government of Ontario</span></footer>
+  return <div className="app-shell"><aside className="sidebar"><a className="brand" href="#overview" onClick={() => setView("overview")}><span className="brand-mark"><Icon name="check" size={22}/></span><span><strong>ROAD TEST ALERT</strong><small>ONTARIO</small></span></a><div className="sidebar-label">YOUR ACCOUNT</div><nav className="side-nav" aria-label="Main navigation">{navItems.map(([id, label, icon]) => <button key={id} className={`nav-item ${view === id ? "active" : ""}`} onClick={() => setView(id)}><Icon name={icon}/><span>{label}</span>{id === "history" && <b>{notifications.length}</b>}</button>)}</nav></aside>
+    <main className="main-panel"><header className="app-topbar"><div className="mobile-brand"><span className="brand-mark"><Icon name="check" size={20}/></span><strong>ROAD TEST ALERT</strong></div><div className="topbar-crumb"><span>ACCOUNT</span><b>/</b>{navItems.find(([id]) => id === view)?.[1].toUpperCase()}</div><div className="topbar-right"><div className="topbar-email-status" title={emailConfigured ? "Email alerts are active" : "Email service needs setup"}><span className="topbar-status-icon"><Icon name="mail" size={16}/></span><span className="topbar-email-copy"><strong>Email alerts</strong><small>{emailConfigured ? "Automatic for new matches" : "Email service needs setup"}</small></span><i className={emailConfigured ? "configured-dot" : "configured-dot dot-muted"}/></div><div className="topbar-account"><span className="profile-avatar">{user.name[0].toUpperCase()}</span><span className="topbar-account-copy"><strong>{user.name}</strong><small>{user.email}</small></span><button className="topbar-signout" onClick={signOut}>Sign out</button></div><button className="help-button" onClick={() => setView("process")} aria-label="Show how it works">?</button></div></header>
+      <div className="main-content">{view === "overview" && <Overview user={user} notifications={notifications} onScan={runScan} onPreview={setPreview} onHistory={() => setView("history")} scanning={scanning} emailConfigured={emailConfigured}/>}{view === "history" && <><div className="page-heading"><div><p className="eyebrow">YOUR ACCOUNT <span>/</span> ALERT HISTORY</p><h1>Notification history</h1><p className="heading-copy">Review matches found by your account’s scans.</p></div><button className="secondary-button" onClick={exportCsv}><Icon name="download"/>Download CSV</button></div><div className="history-toolbar"><label className="search-field"><span className="search-glyph">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search date or centre" aria-label="Search alert history"/></label><label className="select-wrap"><span>TEST CENTRE</span><select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}><option value="all">All centres</option>{user.locations.map((location) => <option key={location}>{location}</option>)}</select></label><span className="results-count">{filtered.length} {filtered.length === 1 ? "record" : "records"}</span></div><section className="content-card history-card"><div className="section-heading"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Earlier appointment dates</h2><p>Each location, test type, and date is stored once for your account.</p></div><span className="history-total"><Icon name="check" size={15}/> Private to your account</span></div><AlertTable rows={filtered} onPreview={setPreview}/></section></>}{view === "settings" && <><div className="page-heading"><div><p className="eyebrow">YOUR ACCOUNT <span>/</span> PREFERENCES</p><h1>Search preferences</h1><p className="heading-copy">Changes apply to your next availability scan.</p></div></div><ProfileEditor user={user} emailConfigured={emailConfigured} locations={config.availableLocations} onSave={setUser}/></>}{view === "process" && <HowItWorks user={user}/>}</div>
+      <footer className="app-footer"><span>ROAD TEST ALERT · ONTARIO</span><span>Your profile and alert history are private to your account.</span></footer>
     </main>
     {toast && <div className="toast" role="status" aria-live="polite"><span className="toast-check"><Icon name="check" size={16}/></span><span><strong>{toast.title}</strong><small>{toast.message}</small></span><button onClick={() => setToast(null)} aria-label="Dismiss notification"><Icon name="close" size={15}/></button></div>}
-    <EmailPreview appointment={preview} onClose={() => setPreview(null)}/>
+    <EmailPreview appointment={preview} user={user} onClose={() => setPreview(null)}/>
   </div>;
 }

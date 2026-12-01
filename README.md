@@ -21,9 +21,9 @@ A free, automated GitHub Action bot that monitors Ontario DriveTest centres for 
 
 
 
-## React presentation app
+## Road Test Alert web application
 
-The React dashboard is in `demo/`. From the repository root in PowerShell, start it with:
+The React application and Python account API are in `demo/`. From the repository root in PowerShell, start both services with:
 
 ```powershell
 cd demo\
@@ -31,6 +31,10 @@ npm install
 npm run dev
 ```
 
-To refresh its local snapshot from `MY_NAME`, `MY_LOCATIONS`, `MY_LICENSE_TYPES`, `MY_APPOINTMENT`, and `notified_dates.json`, first run `python demo/update_sample_data.py` from the repository root.
+Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). The `dev` command starts the Python API on port 8766 first, then Vite. It requires Python 3 and Node.js. Account preferences and notification records are stored in the ignored local database at `demo/data/road_test_alerts.sqlite3`.
 
-The app includes Overview, Alert history, Preferences, and How it works views, plus centre filtering, search, CSV export, saved-scan replay, and an unsent email preview. It never reads `.env`, contacts the DriveTest feed, or sends email. The history represents records in `notified_dates.json`, so present it as a saved snapshot rather than current availability.
+Users can create accounts and sign in with email and password. Passwords are stored as PBKDF2 hashes, and sessions use HTTP-only cookies. Each account keeps its own booked date, test centres, test types, automatic email delivery, and alert history. The first account created with the same name and filters as the existing `check_dates.py` settings can import the legacy IDs in `notified_dates.json`.
+
+The app can run a live availability scan manually. While the API is running, every account is also checked every two hours. A new matching opening is emailed automatically to the address on that account. Email delivery reuses the existing `check_dates.send_email` function, EmailJS service/template IDs, and server-side `EMAILJS_*` settings from the root `.env`; credentials are never sent to the browser. The EmailJS template should use the existing `user_email` parameter for its recipient field.
+
+This app currently runs on the local machine where it is started. A public release would need a persistent hosted API/database and HTTPS configuration.

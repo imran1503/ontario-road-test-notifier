@@ -123,7 +123,7 @@ def save_notified(notified_list):
 
 
 
-def send_email(matches):
+def send_email(matches, recipient_email=None, user_name=None):
     service_id = os.getenv("EMAILJS_SERVICE_ID")
     template_id = os.getenv("EMAILJS_TEMPLATE_ID")
     public_key = os.getenv("EMAILJS_PUBLIC_KEY")
@@ -131,7 +131,7 @@ def send_email(matches):
 
     if not all([service_id, template_id, public_key]):
         print("EmailJS credentials not set. Skipping email.")
-        return
+        return False
 
     rows_html = ""
     for match in matches:
@@ -166,8 +166,8 @@ def send_email(matches):
         "user_id": public_key,
         "template_params": {
             "from_name": "Road Test Bot",
-            "user_email": "bot@roadtestnotifier.ca",
-            "user_name": MY_NAME,
+            "user_email": recipient_email or "bot@roadtestnotifier.ca",
+            "user_name": user_name or MY_NAME,
             "message": body_html
         }
     }
@@ -179,10 +179,13 @@ def send_email(matches):
         response = requests.post(url, json=payload, headers=headers)
         if response.status_code == 200:
             print("Email sent successfully via EmailJS!")
+            return True
         else:
             print(f"Failed to send EmailJS. Status: {response.status_code}, Response: {response.text}")
+            return False
     except Exception as e:
         print(f"Failed to send EmailJS: {e}")
+        return False
 
 
 

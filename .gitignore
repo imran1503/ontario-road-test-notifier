@@ -12,6 +12,7 @@ build/
 develop-eggs/
 dist/
 demo/node_modules/
+demo/data/
 downloads/
 eggs/
 .eggs/
