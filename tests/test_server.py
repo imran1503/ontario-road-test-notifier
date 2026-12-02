@@ -341,6 +341,22 @@ class ApiEndpointTests(unittest.TestCase):
         self.assertEqual(logout_status, 200)
         self.assertIsNone(self.request("GET", "/api/me")[1]["user"])
 
+    def test_account_email_and_password_changes_require_current_password(self):
+        _, _, cookie = self.register()
+        email_change = {**PROFILE, "email": "updated@example.test"}
+        status, error, _ = self.request("PUT", "/api/profile", email_change, cookie=cookie)
+        self.assertEqual(status, 400)
+        self.assertIn("current password", error["error"])
+        status, error, _ = self.request("PUT", "/api/profile", {**email_change, "currentPassword": "wrongpass"}, cookie=cookie)
+        self.assertEqual(status, 403)
+        status, error, _ = self.request("PUT", "/api/profile", {**PROFILE, "currentPassword": "Password8", "newPassword": "short"}, cookie=cookie)
+        self.assertEqual(status, 400)
+        status, updated, _ = self.request("PUT", "/api/profile", {**email_change, "currentPassword": "Password8", "newPassword": "Betterpass8"}, cookie=cookie)
+        self.assertEqual((status, updated["profile"]["email"]), (200, "updated@example.test"))
+        self.assertEqual(self.request("POST", "/api/auth/login", {"email": PROFILE["email"], "password": "Password8"})[0], 401)
+        self.assertEqual(self.request("POST", "/api/auth/login", {"email": "updated@example.test", "password": "Password8"})[0], 401)
+        self.assertEqual(self.request("POST", "/api/auth/login", {"email": "updated@example.test", "password": "Betterpass8"})[0], 200)
+
     def test_post_and_put_validation_conflicts_and_invalid_json(self):
         self.assertEqual(self.register(password="short")[0], 400)
         self.assertEqual(self.register()[0], 201)

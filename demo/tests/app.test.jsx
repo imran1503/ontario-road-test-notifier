@@ -166,17 +166,29 @@ describe("account form and page components", () => {
     expect(screen.getByText("Earlier appointment dates")).toBeInTheDocument();
   });
 
-  it("saves edited booked test date through the profile API", async () => {
+  it("saves edited booked test date through the account settings API", async () => {
     const onSave = vi.fn();
     const updatedUser = { ...user, bookedDate: "2030-10-10" };
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: updatedUser }) });
     vi.stubGlobal("fetch", fetchMock);
     render(<ProfileEditor user={user} emailConfigured locations={["Barrie", "Orillia"]} onSave={onSave}/>);
     fireEvent.change(screen.getByLabelText("BOOKED TEST DATE"), { target: { value: "2030-10-10" } });
-    await userEvent.click(screen.getByRole("button", { name: "Save preferences" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Your preferences have been saved.");
+    await userEvent.click(screen.getByRole("button", { name: "Save account settings" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Your account settings have been saved.");
     expect(fetchMock).toHaveBeenCalledWith("/api/profile", expect.objectContaining({ method: "PUT" }));
     expect(onSave).toHaveBeenCalledWith(updatedUser);
+  });
+
+  it("requires matching new passwords before saving account settings", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: user }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor user={user} emailConfigured locations={["Barrie", "Orillia"]} onSave={vi.fn()}/>);
+    await userEvent.type(screen.getByLabelText("Current password"), "password");
+    await userEvent.type(screen.getByLabelText("New password"), "password8");
+    await userEvent.type(screen.getByLabelText("Confirm new password"), "different8");
+    await userEvent.click(screen.getByRole("button", { name: "Save account settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("new passwords do not match");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("explains how a profile's date and test filters affect scans", () => {

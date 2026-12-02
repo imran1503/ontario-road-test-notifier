@@ -170,3 +170,9 @@ body,.app-shell{font-size:16px;line-height:1.5}
 .email-booking-link span{font-size:15px}
 .app-footer a{color:#0b4f86;text-decoration:underline;text-underline-offset:3px}
 .app-footer a:hover{color:#073760}
+.topbar-right{margin-left:auto}
+.account-password-fields{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 18px;margin:4px 0 8px;padding-top:15px;border-top:1px solid #e8eeea}
+.account-password-fields>div{grid-column:1/-1;margin-bottom:5px}
+.account-password-fields h3{margin:0 0 3px;color:#344b3d;font:700 14px var(--display)}
+.account-password-fields p{margin:0;color:#7e8b83;font-size:12px}
+@media(max-width:760px){.account-password-fields{grid-template-columns:1fr}.account-password-fields>div{grid-column:auto}}

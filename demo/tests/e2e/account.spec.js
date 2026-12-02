@@ -20,10 +20,14 @@ test("sign up, update a manually changed test date, scan, review, export, and si
   await page.reload();
   await expect(page.getByRole("heading", { name: /Welcome back, E2E Driver/ })).toBeVisible();
 
-  await page.getByRole("button", { name: "Preferences", exact: true }).click();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+  await page.getByLabel("Current password").fill("password");
+  await page.getByLabel("New password", { exact: true }).fill("password8");
+  await page.getByLabel("Confirm new password").fill("password8");
   await page.getByLabel("BOOKED TEST DATE").fill("2030-10-10");
-  await page.getByRole("button", { name: "Save preferences" }).click();
-  await expect(page.getByRole("status")).toHaveText("Your preferences have been saved.");
+  await page.getByRole("button", { name: "Save account settings" }).click();
+  await expect(page.getByRole("status")).toHaveText("Your account settings have been saved.");
 
   await page.getByRole("button", { name: "Overview" }).click();
   await expect(page.getByText("Oct 10, 2030", { exact: true })).toBeVisible();
@@ -46,7 +50,7 @@ test("sign up, update a manually changed test date, scan, review, export, and si
   await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("EMAIL ADDRESS").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill("password");
+  await page.getByLabel("Password", { exact: true }).fill("password8");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: /Welcome back, E2E Driver/ })).toBeVisible();
   await expect(page.getByText("Oct 10, 2030", { exact: true })).toBeVisible();

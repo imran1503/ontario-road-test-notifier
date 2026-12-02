@@ -31,7 +31,7 @@ The web app is the intended way for drivers to use the notification service: peo
 2. On first sign-in, review “How it works.” The overview is the landing page on later visits.
 3. The service checks availability hourly. A driver can also start a manual check from Overview.
 4. Matching earlier dates appear in alert history and are emailed to the account address. The email and account overview link to DriveTest so the driver can check the opening and manage their appointment.
-5. If the booked date or search preferences change, update them under Preferences. Future scans use the updated settings.
+5. If the booked date, test filters, email address, or password change, update them on the single Account page. Future scans use the updated search settings. Changing the email address or password requires the current password.
 
 ### Hosted service goal
 

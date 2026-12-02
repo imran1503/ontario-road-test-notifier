@@ -538,14 +538,34 @@ class ApiHandler(BaseHTTPRequestHandler):
         if path != "/api/profile":
             return self._json(404, {"error": "Not found."})
         try:
-            profile = self._profile_body(self._read_json())
+            body = self._read_json()
+            profile = self._profile_body(body)
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
             return self._json(400, {"error": str(error) or "Invalid profile."})
+        new_password = body.get("newPassword", "")
+        current_password = body.get("currentPassword", "")
+        if not isinstance(new_password, str) or len(new_password) > 256:
+            return self._json(400, {"error": "Use a new password between 8 and 256 characters."})
+        if new_password and len(new_password) < 8:
+            return self._json(400, {"error": "Use a new password between 8 and 256 characters."})
+        credential_change = profile["email"] != user["email"].lower() or bool(new_password)
+        if credential_change:
+            if not isinstance(current_password, str) or not current_password:
+                return self._json(400, {"error": "Enter your current password to change your email or password."})
+            actual = hashlib.pbkdf2_hmac("sha256", current_password.encode("utf-8"), user["password_salt"], PASSWORD_ITERATIONS)
+            if not hmac.compare_digest(actual, user["password_hash"]):
+                return self._json(403, {"error": "Your current password is incorrect."})
         try:
+            password_fields = ""
+            password_values = []
+            if new_password:
+                salt, password_hash = hash_password(new_password)
+                password_fields = ",password_salt=?,password_hash=?"
+                password_values = [salt, password_hash]
             with get_db() as db:
                 db.execute(
-                    "UPDATE users SET name=?,email=?,booked_date=?,locations_json=?,license_types_json=?,email_alerts=? WHERE id=?",
-                    (profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), user["id"]),
+                    f"UPDATE users SET name=?,email=?,booked_date=?,locations_json=?,license_types_json=?,email_alerts=?{password_fields} WHERE id=?",
+                    [profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), *password_values, user["id"]],
                 )
                 row = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
         except sqlite3.IntegrityError:
