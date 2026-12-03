@@ -1,9 +1,7 @@
-name: Check Road Test Dates
+# Legacy scheduled checker for IL's single hard-coded profile in check_dates.py.
+name: Check Road Test Dates (IL Only)
 
 on:
-  schedule:
-    - cron: "0 * * * *" # Run once per hour
-
   workflow_dispatch:
 
 permissions:
@@ -24,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: pip install requests urllib3 python-dotenv
 
-      - name: Run checker
+      - name: Run IL-only checker
         env:
           EMAILJS_SERVICE_ID: ${{ secrets.EMAILJS_SERVICE_ID }}
           EMAILJS_TEMPLATE_ID: ${{ secrets.EMAILJS_TEMPLATE_ID }}
