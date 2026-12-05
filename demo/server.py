@@ -137,8 +137,6 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(user_id, available_date);
         """)
-        # Email is the core service: migrate any existing accounts to automatic delivery.
-        db.execute("UPDATE users SET email_alerts=1 WHERE email_alerts=0")
         user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
         if "has_seen_intro" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN has_seen_intro INTEGER NOT NULL DEFAULT 0")
@@ -414,7 +412,9 @@ class ApiHandler(BaseHTTPRequestHandler):
         booked_date = str(body.get("bookedDate", ""))
         locations = body.get("locations")
         license_types = body.get("licenseTypes")
-        email_alerts = True
+        email_alerts = body.get("emailAlerts", True)
+        if not isinstance(email_alerts, bool):
+            raise ValueError("Choose whether email alerts are on or paused.")
         if not name or len(name) > 80:
             raise ValueError("Enter a name up to 80 characters.")
         if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
