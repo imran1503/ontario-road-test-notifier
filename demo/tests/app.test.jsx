@@ -189,7 +189,10 @@ describe("account form and page components", () => {
     const updatedUser = { ...user, bookedDate: "2030-10-10" };
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: updatedUser }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<ProfileEditor user={user} emailConfigured locations={["Barrie", "Orillia"]} onSave={onSave}/>);
+    render(<ProfileEditor user={user} locations={["Barrie", "Orillia"]} onSave={onSave}/>);
+    expect(screen.getByRole("button", { name: "Save account settings" }).closest(".section-heading")).toBeInTheDocument();
+    expect(screen.queryByText("Automatic email alerts")).not.toBeInTheDocument();
+    expect(screen.queryByText("PRIVATE ACCOUNT")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("BOOKED TEST DATE"), { target: { value: "2030-10-10" } });
     await userEvent.click(screen.getByRole("button", { name: "Save account settings" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Your account settings have been saved.");
@@ -200,7 +203,9 @@ describe("account form and page components", () => {
   it("requires matching new passwords before saving account settings", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: user }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<ProfileEditor user={user} emailConfigured locations={["Barrie", "Orillia"]} onSave={vi.fn()}/>);
+    render(<ProfileEditor user={user} locations={["Barrie", "Orillia"]} onSave={vi.fn()}/>);
+    expect(screen.getByText("Change password").closest("details")).not.toHaveAttribute("open");
+    await userEvent.click(screen.getByText("Change password"));
     await userEvent.type(screen.getByLabelText("Current password"), "password");
     await userEvent.type(screen.getByLabelText("New password"), "password8");
     await userEvent.type(screen.getByLabelText("Confirm new password"), "different8");
