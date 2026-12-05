@@ -39,6 +39,8 @@ SESSION_COOKIE = "road_test_session"
 SESSION_SECONDS = 60 * 60 * 24 * 30
 PASSWORD_ITERATIONS = 600_000
 SCAN_LOCK = threading.Lock()
+SCAN_SCHEDULER_POLL_SECONDS = 60
+SCAN_FREQUENCIES_MINUTES = (60, 120, 360, 720, 1440)
 
 
 def load_dot_env():
@@ -111,6 +113,7 @@ def init_db():
             locations_json TEXT NOT NULL,
             license_types_json TEXT NOT NULL,
             email_alerts INTEGER NOT NULL DEFAULT 1,
+            scan_frequency_minutes INTEGER NOT NULL DEFAULT 120,
             has_seen_intro INTEGER NOT NULL DEFAULT 0,
             last_scan_at TEXT,
             created_at TEXT NOT NULL
@@ -138,6 +141,8 @@ def init_db():
         CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(user_id, available_date);
         """)
         user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+        if "scan_frequency_minutes" not in user_columns:
+            db.execute("ALTER TABLE users ADD COLUMN scan_frequency_minutes INTEGER NOT NULL DEFAULT 120")
         if "has_seen_intro" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN has_seen_intro INTEGER NOT NULL DEFAULT 0")
             db.execute("UPDATE users SET has_seen_intro=1")
@@ -152,6 +157,7 @@ def profile_from_row(row):
         "locations": json.loads(row["locations_json"]),
         "licenseTypes": json.loads(row["license_types_json"]),
         "emailAlerts": bool(row["email_alerts"]),
+        "scanFrequencyMinutes": row["scan_frequency_minutes"],
         "hasSeenIntro": bool(row["has_seen_intro"]),
         "lastScanAt": row["last_scan_at"],
     }
@@ -415,6 +421,9 @@ class ApiHandler(BaseHTTPRequestHandler):
         email_alerts = body.get("emailAlerts", True)
         if not isinstance(email_alerts, bool):
             raise ValueError("Choose whether email alerts are on or paused.")
+        scan_frequency = body.get("scanFrequencyMinutes", 120)
+        if type(scan_frequency) is not int or scan_frequency not in SCAN_FREQUENCIES_MINUTES:
+            raise ValueError("Choose a supported automatic check frequency.")
         if not name or len(name) > 80:
             raise ValueError("Enter a name up to 80 characters.")
         if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
@@ -432,7 +441,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             raise ValueError("Choose a valid test centre.")
         if any(item not in ("G", "G2") for item in license_types):
             raise ValueError("Choose G, G2, or both.")
-        return {"name": name, "email": email, "bookedDate": booked_date, "locations": sorted(set(locations)), "licenseTypes": sorted(set(license_types)), "emailAlerts": email_alerts}
+        return {"name": name, "email": email, "bookedDate": booked_date, "locations": sorted(set(locations)), "licenseTypes": sorted(set(license_types)), "emailAlerts": email_alerts, "scanFrequencyMinutes": scan_frequency}
 
     def do_GET(self):
         path = urlparse(self.path).path
@@ -471,9 +480,9 @@ class ApiHandler(BaseHTTPRequestHandler):
                 salt, password_hash = hash_password(password)
                 with get_db() as db:
                     cursor = db.execute(
-                        "INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,created_at) "
-                        "VALUES(?,?,?,?,?,?,?,?,?)",
-                        (profile["name"], profile["email"], salt, password_hash, profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), datetime.now(timezone.utc).isoformat()),
+                        "INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,scan_frequency_minutes,created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (profile["name"], profile["email"], salt, password_hash, profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), profile["scanFrequencyMinutes"], datetime.now(timezone.utc).isoformat()),
                     )
                     user_id = cursor.lastrowid
                     user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
@@ -563,8 +572,8 @@ class ApiHandler(BaseHTTPRequestHandler):
                 password_values = [salt, password_hash]
             with get_db() as db:
                 db.execute(
-                    f"UPDATE users SET name=?,email=?,booked_date=?,locations_json=?,license_types_json=?,email_alerts=?{password_fields} WHERE id=?",
-                    [profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), *password_values, user["id"]],
+                    f"UPDATE users SET name=?,email=?,booked_date=?,locations_json=?,license_types_json=?,email_alerts=?,scan_frequency_minutes=?{password_fields} WHERE id=?",
+                    [profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), profile["scanFrequencyMinutes"], *password_values, user["id"]],
                 )
                 row = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
         except sqlite3.IntegrityError:
@@ -585,16 +594,27 @@ def load_locations():
 
 
 def scheduled_scans():
-    interval = int(os.getenv("ROAD_TEST_SCAN_INTERVAL", "7200"))
     while True:
-        time.sleep(max(60, interval))
+        time.sleep(SCAN_SCHEDULER_POLL_SECONDS)
+        now = datetime.now(timezone.utc)
+        with get_db() as db:
+            users = db.execute("SELECT id,last_scan_at,scan_frequency_minutes FROM users WHERE email_alerts=1").fetchall()
+        due_users = []
+        for user in users:
+            last_scan = user["last_scan_at"]
+            if last_scan:
+                last_scan = datetime.fromisoformat(last_scan)
+                if last_scan.tzinfo is None:
+                    last_scan = last_scan.replace(tzinfo=timezone.utc)
+            if last_scan is None or now - last_scan >= timedelta(minutes=user["scan_frequency_minutes"]):
+                due_users.append(user)
+        if not due_users:
+            continue
         try:
             available = fetch_available_dates()
         except Exception:
             continue
-        with get_db() as db:
-            users = db.execute("SELECT id FROM users WHERE email_alerts=1").fetchall()
-        for user in users:
+        for user in due_users:
             try:
                 scan_user(user["id"], available)
             except Exception:

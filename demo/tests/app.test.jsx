@@ -200,6 +200,22 @@ describe("account form and page components", () => {
     expect(onSave).toHaveBeenCalledWith(updatedUser);
   });
 
+  it("saves paused email alerts and the selected automatic check frequency", async () => {
+    const onSave = vi.fn();
+    const updatedUser = { ...user, emailAlerts: false, scanFrequencyMinutes: 360 };
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: updatedUser }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor user={user} locations={["Barrie", "Orillia"]} onSave={onSave}/>);
+    await userEvent.click(screen.getByRole("checkbox", { name: /Email notifications/ }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Automatic check frequency" }), "360");
+    await userEvent.click(screen.getByRole("button", { name: "Save account settings" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Your account settings have been saved.");
+    const request = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(request.emailAlerts).toBe(false);
+    expect(request.scanFrequencyMinutes).toBe(360);
+    expect(onSave).toHaveBeenCalledWith(updatedUser);
+  });
+
   it("requires matching new passwords before saving account settings", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: user }) });
     vi.stubGlobal("fetch", fetchMock);

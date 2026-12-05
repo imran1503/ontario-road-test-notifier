@@ -54,6 +54,7 @@ test("updates password and centre, scans matches, and exports account history", 
   await expect(page.getByRole("heading", { name: /Welcome back, E2E Driver/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByText("Change password", { exact: true }).click();
   await page.getByLabel("Current password").fill("wrong-password");
   await page.getByLabel("New password", { exact: true }).fill(updatedPassword);
   await page.getByLabel("Confirm new password").fill(updatedPassword);
@@ -68,6 +69,7 @@ test("updates password and centre, scans matches, and exports account history", 
   await page.getByRole("button", { name: "Overview" }).click();
   await expect(page.getByText("Oct 10, 2030", { exact: true })).toBeVisible();
   await scan(page);
+  await expect(page.getByRole("status")).toContainText("Matches found, email failed");
   await expect(page.getByText("September 20, 2030").first()).toBeVisible();
   await expect(page.getByText("September 22, 2030")).toHaveCount(0);
   await expect(page.getByText("October 15, 2030")).toHaveCount(0);
@@ -75,7 +77,6 @@ test("updates password and centre, scans matches, and exports account history", 
   await openHistory(page);
   await expect(page.locator(".alert-table tbody tr")).toHaveCount(1);
   await expect(page.locator(".alert-table tbody")).toContainText("Orillia");
-  await expect(page.locator(".alert-table tbody")).toContainText("Email failed");
   await page.getByRole("textbox", { name: "Search alert history" }).fill("Orillia");
   await expect(page.getByText("1 record", { exact: true })).toBeVisible();
   await page.getByLabel("TEST CENTRE").selectOption("Orillia");
@@ -126,7 +127,9 @@ test("filters availability and keeps different users' alerts separate", async ({
   await openHistory(page);
   await expect(page.locator(".alert-table tbody tr")).toHaveCount(1);
   await expect(page.locator(".alert-table tbody")).toContainText("Orillia");
-  await expect(page.locator(".alert-table tbody")).toContainText("G2");
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "G2", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "G", exact: true })).not.toBeChecked();
 
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -137,6 +140,22 @@ test("filters availability and keeps different users' alerts separate", async ({
   await expect(page.locator(".alert-table tbody tr")).toHaveCount(2);
   await expect(page.locator(".alert-table tbody")).toContainText("Barrie");
   await expect(page.locator(".alert-table tbody")).not.toContainText("G2");
+});
+
+test("saves paused email alerts and automatic check frequency", async ({ page }) => {
+  const email = `preferences-${Date.now()}@example.test`;
+  await page.goto("/");
+  await createAccount(page, { name: "Preference Driver", email, locations: ["Barrie"] });
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.locator(".settings-alert-preference input").uncheck();
+  await page.getByLabel("Automatic check frequency").selectOption("360");
+  await page.getByRole("button", { name: "Save account settings" }).click();
+  await expect(page.getByRole("status")).toHaveText("Your account settings have been saved.");
+
+  await page.reload();
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(page.locator(".settings-alert-preference input")).not.toBeChecked();
+  await expect(page.getByLabel("Automatic check frequency")).toHaveValue("360");
 });
 
 test("shows an empty history and rejects an incorrect sign-in", async ({ page }) => {

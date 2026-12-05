@@ -26,6 +26,7 @@ PROFILE = {
     "locations": ["Barrie"],
     "licenseTypes": ["G"],
     "emailAlerts": True,
+    "scanFrequencyMinutes": 120,
 }
 
 
@@ -74,13 +75,16 @@ class ServerFunctionsTests(unittest.TestCase):
                 self.assertEqual(app.read_local_defaults()["name"], "")
                 self.assertEqual(app.load_locations(), [])
 
-    def test_get_db_and_init_db_create_schema_and_migrate_email_alerts(self):
+    def test_get_db_and_init_db_create_schema_and_preserve_email_preferences(self):
         with app.get_db() as db:
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
             db.execute("INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,created_at) VALUES(?,?,?,?,?,?,?,?,?)", ("Old", "old@example.test", b"s", b"h", "2030-10-20", "[]", '["G"]', 0, "now"))
+            db.execute("ALTER TABLE users DROP COLUMN scan_frequency_minutes")
         app.init_db()
         with app.get_db() as db:
-            self.assertEqual(db.execute("SELECT email_alerts FROM users WHERE email='old@example.test'").fetchone()[0], 1)
+            row = db.execute("SELECT email_alerts,scan_frequency_minutes FROM users WHERE email='old@example.test'").fetchone()
+            self.assertEqual(row["email_alerts"], 0)
+            self.assertEqual(row["scan_frequency_minutes"], 120)
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertTrue({"users", "sessions", "notifications", "legacy_migration"}.issubset(tables))
 
@@ -90,6 +94,7 @@ class ServerFunctionsTests(unittest.TestCase):
             row = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
             self.assertEqual(app.profile_from_row(row)["bookedDate"], "2030-10-20")
             self.assertTrue(app.profile_from_row(row)["emailAlerts"])
+            self.assertEqual(app.profile_from_row(row)["scanFrequencyMinutes"], 120)
         salt, password_hash = app.hash_password("secret123")
         self.assertEqual(len(salt), 16)
         self.assertEqual(hashlib.pbkdf2_hmac("sha256", b"secret123", salt, app.PASSWORD_ITERATIONS), password_hash)
@@ -177,6 +182,15 @@ class ServerFunctionsTests(unittest.TestCase):
         send.assert_not_called()
         self.assertEqual(app.user_notifications(user_id), [])
 
+    def test_scan_user_records_matches_without_email_when_alerts_are_paused(self):
+        user_id = self.add_user({"email": "paused@example.test"}, email_alerts=0)
+        available = [{"location": "Barrie", "testType": "G", "date": "2030-09-22"}]
+        with patch.object(app, "send_email") as send:
+            result = app.scan_user(user_id, available)
+        self.assertEqual(result["emailStatus"], "off")
+        send.assert_not_called()
+        self.assertEqual(app.user_notifications(user_id)[0]["emailStatus"], "recorded")
+
     def test_user_notifications_maps_and_orders_database_rows(self):
         user_id = self.add_user()
         with app.get_db() as db:
@@ -225,16 +239,21 @@ class ServerFunctionsTests(unittest.TestCase):
             app.ApiHandler.log_message(SimpleNamespace(path="/api/me", command="GET", log_date_time_string=lambda: "now"), "ignored %s", "private")
         self.assertEqual(output.getvalue().strip(), "now GET /api/me")
 
-    def test_scheduled_scans_sleeps_fetches_and_scans_every_account(self):
+    def test_scheduled_scans_only_scans_due_accounts(self):
         first = self.add_user({"email": "one@example.test"})
         second = self.add_user({"email": "two@example.test"})
+        paused = self.add_user({"email": "paused@example.test"}, email_alerts=0)
+        with app.get_db() as db:
+            db.execute("UPDATE users SET last_scan_at=?,scan_frequency_minutes=1440 WHERE id=?", (datetime.now(timezone.utc).isoformat(), second))
+            db.execute("UPDATE users SET last_scan_at=?,scan_frequency_minutes=60 WHERE id=?", ((datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(), first))
         class StopLoop(Exception):
             pass
-        with patch.dict(os.environ, {"ROAD_TEST_SCAN_INTERVAL": "120"}), patch.object(app.time, "sleep", side_effect=[None, StopLoop]), patch.object(app, "fetch_available_dates", return_value=[{"location": "Barrie", "testType": "G", "date": "2030-09-22"}]) as fetch, patch.object(app, "scan_user") as scan:
+        with patch.object(app.time, "sleep", side_effect=[None, StopLoop]), patch.object(app, "fetch_available_dates", return_value=[{"location": "Barrie", "testType": "G", "date": "2030-09-22"}]) as fetch, patch.object(app, "scan_user") as scan:
             with self.assertRaises(StopLoop):
                 app.scheduled_scans()
         fetch.assert_called_once_with()
-        self.assertEqual([call.args[0] for call in scan.call_args_list], [first, second])
+        self.assertEqual([call.args[0] for call in scan.call_args_list], [first])
+        self.assertNotIn(paused, [call.args[0] for call in scan.call_args_list])
 
     def test_main_initializes_expires_starts_scheduler_and_closes_server(self):
         fake_server = Mock()
@@ -314,6 +333,20 @@ class ApiEndpointTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/notifications", cookie=cookie)[1], {"notifications": []})
         self.assertIn("configured", self.request("GET", "/api/email-status", cookie=cookie)[1])
         self.assertEqual(self.request("GET", "/api/unknown", cookie=cookie)[0], 404)
+
+    def test_profile_persists_pause_and_check_frequency_preferences(self):
+        status, body, cookie = self.register()
+        self.assertEqual(status, 201)
+        self.assertEqual(body["user"]["scanFrequencyMinutes"], 120)
+        updated = {**PROFILE, "emailAlerts": False, "scanFrequencyMinutes": 360}
+        status, result, _ = self.request("PUT", "/api/profile", updated, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertFalse(result["profile"]["emailAlerts"])
+        self.assertEqual(result["profile"]["scanFrequencyMinutes"], 360)
+        with app.get_db() as db:
+            row = db.execute("SELECT email_alerts,scan_frequency_minutes FROM users WHERE email=?", (PROFILE["email"],)).fetchone()
+        self.assertEqual((row["email_alerts"], row["scan_frequency_minutes"]), (0, 360))
+        self.assertEqual(self.request("PUT", "/api/profile", {**updated, "scanFrequencyMinutes": 5}, cookie=cookie)[0], 400)
 
     def test_register_login_update_profile_scan_logout_flow(self):
         status, body, cookie = self.register()

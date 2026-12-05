@@ -140,7 +140,7 @@ export function History({ notifications, onPreview, filter, setFilter, search, s
 }
 
 export function ProfileEditor({ user, locations, onSave }) {
-  const [form, setForm] = useState({ ...user, currentPassword: "", newPassword: "", confirmPassword: "" });
+  const [form, setForm] = useState({ ...user, scanFrequencyMinutes: user.scanFrequencyMinutes ?? 120, currentPassword: "", newPassword: "", confirmPassword: "" });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -164,6 +164,7 @@ export function ProfileEditor({ user, locations, onSave }) {
   }
   return <form className="content-card settings-card" onSubmit={submit}><div className="section-heading"><div><p className="eyebrow">ACCOUNT SETTINGS</p><h2>Contact and test preferences</h2><p>Update the details and search filters used for your alerts.</p></div><button type="submit" className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save account settings"}</button></div>
     <div className="profile-form-grid"><label className="form-field"><span>NAME</span><input value={form.name} maxLength="80" onChange={(event) => update("name", event.target.value)} required/></label><label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} required/></label><label className="form-field"><span>BOOKED TEST DATE</span><input type="date" value={form.bookedDate} onChange={(event) => update("bookedDate", event.target.value)} required/></label>
+    <label className="form-field"><span>AUTOMATIC CHECK FREQUENCY</span><select aria-label="Automatic check frequency" value={form.scanFrequencyMinutes} onChange={(event) => update("scanFrequencyMinutes", Number(event.target.value))}><option value={60}>Every hour</option><option value={120}>Every 2 hours</option><option value={360}>Every 6 hours</option><option value={720}>Every 12 hours</option><option value={1440}>Once a day</option></select><small>Manual checks stay available anytime.</small></label>
     <label className="settings-alert-preference"><input type="checkbox" checked={form.emailAlerts} onChange={(event) => update("emailAlerts", event.target.checked)}/><span><strong>Email notifications</strong><small>{form.emailAlerts ? "You’ll receive an email when a matching earlier date is found." : "Email notifications are paused. You can turn them back on anytime."}</small></span></label>
     <fieldset className="choice-group"><legend>ROAD TEST TYPE</legend>{["G", "G2"].map((type) => <label key={type} className="check-option"><input type="checkbox" checked={form.licenseTypes.includes(type)} onChange={() => toggle("licenseTypes", type)}/><span>{type}</span></label>)}</fieldset>
     <fieldset className="location-fieldset settings-locations"><legend>TEST CENTRES</legend><div className="location-options compact-locations">{locations.map((location) => <label key={location} className="check-option"><input type="checkbox" checked={form.locations.includes(location)} onChange={() => toggle("locations", location)}/><span>{location}</span></label>)}</div><SelectedLocations locations={form.locations}/></fieldset>

@@ -29,7 +29,7 @@ The web app is the intended way for drivers to use the notification service: peo
 
 1. Create an account with an email address, booked test date, G or G2 class, and one or more test centres.
 2. On first sign-in, review “How it works.” The overview is the landing page on later visits.
-3. The service checks availability hourly. A driver can also start a manual check from Overview.
+3. Automatic checks use the interval selected in Account settings. A driver can also start a manual check from Overview.
 4. Matching earlier dates appear in alert history and are emailed to the account address. The email and account overview link to DriveTest so the driver can check the opening and manage their appointment.
 5. If the booked date, test filters, email address, or password change, update them on the single Account page. Future scans use the updated search settings. Changing the email address or password requires the current password.
 
@@ -37,7 +37,7 @@ The web app is the intended way for drivers to use the notification service: peo
 
 The intended release is one hosted web app and API shared by its users. Drivers should be able to register and use the service without cloning this repository or starting a server on their own computer. Each account's profile and alert history must remain available across sessions and app restarts.
 
-This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, configure a dedicated SMTP sender, and add operational monitoring and account recovery. The hourly scanner must run reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
+This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, configure a dedicated SMTP sender, and add operational monitoring and account recovery. The scheduled scanner must run reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
 
 ### Run locally for development
 
