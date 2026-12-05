@@ -141,6 +141,15 @@ class ServerFunctionsTests(unittest.TestCase):
             self.assertTrue(app.send_email(profile, matches))
         send.assert_called_once_with([{"location": "Barrie", "test_type": "G", "date": "2030-09-22"}], recipient_email="a@example.test", user_name="Artemis")
 
+    def test_password_reset_email_uses_configured_smtp_and_link(self):
+        with patch.dict(os.environ, {"SMTP_USERNAME": "bot@example.test", "SMTP_PASSWORD": "secret"}), patch.object(app.smtplib, "SMTP") as smtp:
+            self.assertTrue(app.send_password_reset_email("driver@example.test", "Test Driver", "https://alerts.example.test/reset#token"))
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        self.assertEqual(message["To"], "driver@example.test")
+        self.assertIn("https://alerts.example.test/reset#token", message.get_content())
+        with patch.dict(os.environ, {"SMTP_USERNAME": "", "SMTP_PASSWORD": ""}):
+            self.assertFalse(app.send_password_reset_email("driver@example.test", "Test Driver", "https://alerts.example.test/reset"))
+
     def test_get_matches_filters_deduplicates_and_sorts(self):
         profile = {"bookedDate": "2030-10-20", "locations": ["Barrie"], "licenseTypes": ["G"]}
         rows = [
@@ -347,6 +356,33 @@ class ApiEndpointTests(unittest.TestCase):
             row = db.execute("SELECT email_alerts,scan_frequency_minutes FROM users WHERE email=?", (PROFILE["email"],)).fetchone()
         self.assertEqual((row["email_alerts"], row["scan_frequency_minutes"]), (0, 360))
         self.assertEqual(self.request("PUT", "/api/profile", {**updated, "scanFrequencyMinutes": 5}, cookie=cookie)[0], 400)
+
+    def test_password_reset_hides_account_lookup_and_tokens_are_single_use(self):
+        _, _, cookie = self.register()
+        generic = "If an account exists for that email, a password reset link will be sent."
+        with patch.object(app, "send_password_reset_email", return_value=True) as send, patch.dict(os.environ, {"APP_BASE_URL": "https://alerts.example.test"}):
+            status, unknown, _ = self.request("POST", "/api/auth/password-reset/request", {"email": "missing@example.test"})
+            self.assertEqual((status, unknown["message"]), (200, generic))
+            send.assert_not_called()
+            status, known, _ = self.request("POST", "/api/auth/password-reset/request", {"email": PROFILE["email"].upper()})
+            self.assertEqual((status, known["message"]), (200, generic))
+            send.assert_called_once()
+            reset_link = send.call_args.args[2]
+            self.assertTrue(reset_link.startswith("https://alerts.example.test/#reset-password?token="))
+            token = reset_link.split("token=", 1)[1]
+            with app.get_db() as db:
+                saved_hash = db.execute("SELECT token_hash FROM password_reset_tokens").fetchone()["token_hash"]
+            self.assertEqual(saved_hash, hashlib.sha256(token.encode("ascii")).hexdigest())
+            status, repeated, _ = self.request("POST", "/api/auth/password-reset/request", {"email": PROFILE["email"]})
+            self.assertEqual((status, repeated["message"]), (200, generic))
+            send.assert_called_once()
+
+        status, result, _ = self.request("POST", "/api/auth/password-reset/complete", {"token": token, "password": "NewPassword8"})
+        self.assertEqual((status, result), (200, {"ok": True}))
+        self.assertIsNone(self.request("GET", "/api/me", cookie=cookie)[1]["user"])
+        self.assertEqual(self.request("POST", "/api/auth/login", {"email": PROFILE["email"], "password": "Password8"})[0], 401)
+        self.assertEqual(self.request("POST", "/api/auth/login", {"email": PROFILE["email"], "password": "NewPassword8"})[0], 200)
+        self.assertEqual(self.request("POST", "/api/auth/password-reset/complete", {"token": token, "password": "AnotherPassword8"})[0], 400)
 
     def test_register_login_update_profile_scan_logout_flow(self):
         status, body, cookie = self.register()

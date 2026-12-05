@@ -32,12 +32,13 @@ The web app is the intended way for drivers to use the notification service: peo
 3. Automatic checks use the interval selected in Account settings. A driver can also start a manual check from Overview.
 4. Matching earlier dates appear in alert history and are emailed to the account address. The email and account overview link to DriveTest so the driver can check the opening and manage their appointment.
 5. If the booked date, test filters, email address, or password change, update them on the single Account page. Future scans use the updated search settings. Changing the email address or password requires the current password.
+6. If a password is forgotten, choose **Reset it** from the sign-in form. The reset link is sent by email and expires after one hour.
 
 ### Hosted service goal
 
 The intended release is one hosted web app and API shared by its users. Drivers should be able to register and use the service without cloning this repository or starting a server on their own computer. Each account's profile and alert history must remain available across sessions and app restarts.
 
-This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, configure a dedicated SMTP sender, and add operational monitoring and account recovery. The scheduled scanner must run reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
+This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, set `APP_BASE_URL` to the public app URL, configure a dedicated SMTP sender, add email verification and operational monitoring, and ensure the scheduled scanner runs reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
 
 ### Run locally for development
 

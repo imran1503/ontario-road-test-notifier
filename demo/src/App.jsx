@@ -63,9 +63,11 @@ export function AlertTable({ rows, onPreview }) {
 }
 
 export function AuthPage({ config, onAuth }) {
-  const [mode, setMode] = useState("register");
+  const [resetToken] = useState(() => new URLSearchParams(window.location.hash.split("?")[1] || "").get("token") || "");
+  const [mode, setMode] = useState(() => window.location.hash.startsWith("#reset-password") ? "reset" : "register");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
   const [locationSearch, setLocationSearch] = useState("");
   const defaults = config?.defaults || {};
   const locations = config?.availableLocations || [];
@@ -82,32 +84,45 @@ export function AuthPage({ config, onAuth }) {
 
   async function submit(event) {
     event.preventDefault();
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setMessage("");
     try {
-      if (mode === "register" && form.password !== form.confirmPassword) throw new Error("The passwords do not match.");
-      const payload = mode === "register" ? form : { email: form.email, password: form.password };
-      const result = await api(`/auth/${mode}`, { method: "POST", body: JSON.stringify(payload) });
-      onAuth(result.user);
+      if (mode === "request-reset") {
+        const result = await api("/auth/password-reset/request", { method: "POST", body: JSON.stringify({ email: form.email }) });
+        setMessage(result.message);
+      } else if (mode === "reset") {
+        if (form.password !== form.confirmPassword) throw new Error("The passwords do not match.");
+        await api("/auth/password-reset/complete", { method: "POST", body: JSON.stringify({ token: resetToken, password: form.password }) });
+        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+        setForm((old) => ({ ...old, password: "", confirmPassword: "" }));
+        setMode("login");
+        setMessage("Your password has been reset. Sign in with your new password.");
+      } else {
+        if (mode === "register" && form.password !== form.confirmPassword) throw new Error("The passwords do not match.");
+        const payload = mode === "register" ? form : { email: form.email, password: form.password };
+        const result = await api(`/auth/${mode}`, { method: "POST", body: JSON.stringify(payload) });
+        onAuth(result.user);
+      }
     } catch (requestError) { setError(requestError.message); }
     finally { setBusy(false); }
   }
 
   return <main className="auth-page"><section className="auth-intro"><a className="auth-brand" href="#home"><span className="brand-mark"><Icon name="check" size={22}/></span><span><strong>ROAD TEST ALERT</strong><small>ONTARIO</small></span></a><div className="auth-message"><p className="eyebrow">EARLIER APPOINTMENTS, LESS WAITING</p><h1>Keep an eye out<br/>for a sooner test.</h1><p>Set your test preferences. We’ll check for earlier dates and email you when one matches.</p><div className="auth-points"><span><Icon name="check" size={15}/> Your centres and test type</span><span><Icon name="check" size={15}/> Automatic email alerts for new matches</span><span><Icon name="check" size={15}/> You stay in control of rebooking</span></div></div><span className="auth-footer">ROAD TEST ALERT · ONTARIO</span></section>
-    <section className="auth-form-wrap"><form className="auth-form" onSubmit={submit}><div className="auth-mode-switch" role="group" aria-label="Choose account action"><button type="button" className={mode === "register" ? "active" : ""} aria-pressed={mode === "register"} onClick={() => { setError(""); setMode("register"); }}>Register</button><button type="button" className={mode === "login" ? "active" : ""} aria-pressed={mode === "login"} onClick={() => { setError(""); setMode("login"); }}>Log in</button></div><div className="auth-form-heading"><p className="eyebrow">YOUR ROAD TEST ACCOUNT</p><h2>{mode === "register" ? "Create your account" : "Welcome back"}</h2><p>{mode === "register" ? "Save your preferences and start checking for earlier openings." : "Sign in to see your alert history and settings."}</p></div>
+    <section className="auth-form-wrap"><form className="auth-form" onSubmit={submit}><div className="auth-mode-switch" role="group" aria-label="Choose account action"><button type="button" className={mode === "register" ? "active" : ""} aria-pressed={mode === "register"} onClick={() => { setError(""); setMessage(""); setMode("register"); }}>Register</button><button type="button" className={mode === "login" ? "active" : ""} aria-pressed={mode === "login"} onClick={() => { setError(""); setMessage(""); setMode("login"); }}>Log in</button></div><div className="auth-form-heading"><p className="eyebrow">YOUR ROAD TEST ACCOUNT</p><h2>{mode === "register" ? "Create your account" : mode === "request-reset" ? "Reset your password" : mode === "reset" ? "Choose a new password" : "Welcome back"}</h2><p>{mode === "register" ? "Save your preferences and start checking for earlier openings." : mode === "request-reset" ? "Enter your account email and we’ll send a reset link if it matches an account." : mode === "reset" ? "Choose a new password for your account." : "Sign in to see your alert history and settings."}</p></div>
       {mode === "register" && <label className="form-field"><span>YOUR NAME</span><input value={form.name} onChange={(event) => update("name", event.target.value)} autoComplete="name" maxLength="80" required/></label>}
-      <label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" maxLength="254" required/></label>
-      <label className="form-field"><span>PASSWORD</span><input aria-label="Password" type="password" value={form.password} onChange={(event) => update("password", event.target.value)} autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 8 : 1} maxLength="256" required/><small>{mode === "register" ? "Use at least 8 characters. No symbol or number is required." : "Enter your account password."}</small></label>
-      {mode === "register" && <label className="form-field"><span>CONFIRM PASSWORD</span><input aria-label="Confirm password" type="password" value={form.confirmPassword} onChange={(event) => update("confirmPassword", event.target.value)} autoComplete="new-password" minLength="8" maxLength="256" required/></label>}
+      {mode !== "reset" && <label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" maxLength="254" required/></label>}
+      {(mode === "register" || mode === "login" || mode === "reset") && <label className="form-field"><span>{mode === "reset" ? "NEW PASSWORD" : "PASSWORD"}</span><input aria-label={mode === "reset" ? "New password" : "Password"} type="password" value={form.password} onChange={(event) => update("password", event.target.value)} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "login" ? 1 : 8} maxLength="256" required/><small>{mode === "login" ? "Enter your account password." : "Use at least 8 characters."}</small></label>}
+      {(mode === "register" || mode === "reset") && <label className="form-field"><span>{mode === "reset" ? "CONFIRM NEW PASSWORD" : "CONFIRM PASSWORD"}</span><input aria-label={mode === "reset" ? "Confirm new password" : "Confirm password"} type="password" value={form.confirmPassword} onChange={(event) => update("confirmPassword", event.target.value)} autoComplete="new-password" minLength="8" maxLength="256" required/></label>}
       {mode === "register" && <>
         <label className="form-field"><span>BOOKED TEST DATE</span><input type="date" value={form.bookedDate} onChange={(event) => update("bookedDate", event.target.value)} required/></label>
         <fieldset className="choice-group"><legend>ROAD TEST TYPE</legend>{["G", "G2"].map((type) => <label key={type} className="check-option"><input type="checkbox" checked={form.licenseTypes.includes(type)} onChange={() => toggleList("licenseTypes", type)}/><span>{type}</span></label>)}</fieldset>
         <fieldset className="location-fieldset"><legend>TEST CENTRES</legend><div className="location-search-wrap"><input className="location-search" value={locationSearch} onChange={(event) => setLocationSearch(event.target.value)} placeholder="Find a centre" aria-label="Find a test centre"/>{locationSearch && <button className="location-search-clear" type="button" onClick={() => setLocationSearch("")} aria-label="Clear test centre search">×</button>}</div><div className="location-options">{filteredLocations.map((location) => <label key={location} className="check-option"><input type="checkbox" checked={form.locations.includes(location)} onChange={() => toggleList("locations", location)}/><span>{location}</span></label>)}</div><SelectedLocations locations={form.locations}/></fieldset>
         <div className={`email-required-note ${config?.emailConfigured ? "ready" : "needs-setup"}`}><span className="email-required-icon"><Icon name="mail" size={17}/></span><span><strong>Automatic email alerts</strong><small>{config?.emailConfigured ? "New matching openings will be emailed to your account address." : "Email delivery needs to be configured on the server before alerts can be sent."}</small></span></div>
       </>}
-      {error && <div className="form-error" role="alert">{error}</div>}
+      {error && <div className="form-error" role="alert">{error}</div>}{message && <div className="form-success" role="status">{message}</div>}
       {!config && <div className="form-error" role="alert">Connecting to the account service…</div>}
-      <button className="primary-button auth-submit" disabled={busy || !config}>{busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}</button>
-      <p className="auth-switch">{mode === "register" ? "Already have an account?" : "New to Road Test Alert?"} <button type="button" onClick={() => { setError(""); setMode(mode === "register" ? "login" : "register"); }}> {mode === "register" ? "Sign in" : "Create an account"}</button></p>
+      <button className="primary-button auth-submit" disabled={busy || !config}>{busy ? "Please wait…" : mode === "register" ? "Create account" : mode === "login" ? "Sign in" : mode === "request-reset" ? "Send reset link" : "Reset password"}</button>
+      {mode === "login" && <p className="auth-switch">Forgot your password? <button type="button" onClick={() => { setError(""); setMessage(""); setMode("request-reset"); }}>Reset it</button></p>}
+      <p className="auth-switch">{mode === "register" ? "Already have an account?" : mode === "login" ? "New to Road Test Alert?" : "Remember your password?"} <button type="button" onClick={() => { setError(""); setMessage(""); setMode(mode === "register" || mode === "request-reset" || mode === "reset" ? "login" : "register"); }}> {mode === "register" ? "Sign in" : mode === "login" ? "Create an account" : "Sign in"}</button></p>
       <p className="auth-security">Your password is securely hashed on the server. Account settings are stored separately for each user.</p>
     </form></section></main>;
 }

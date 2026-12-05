@@ -7,13 +7,17 @@ under demo/data (git-ignored).
 
 import ast
 from contextlib import contextmanager
+from email.message import EmailMessage
+from email.utils import formataddr
 import hashlib
 import hmac
 import json
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
+import ssl
 import sys
 import threading
 import time
@@ -124,6 +128,13 @@ def init_db():
             expires_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS password_reset_user ON password_reset_tokens(user_id);
         CREATE TABLE IF NOT EXISTS notifications (
             id INTEGER PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -225,6 +236,38 @@ def send_email(profile, matches):
         "date": item["date"],
     } for item in matches]
     return check_dates.send_email(existing_format, recipient_email=profile["email"], user_name=profile["name"])
+
+
+def send_password_reset_email(recipient_email, recipient_name, reset_link):
+    smtp_username = os.getenv("SMTP_USERNAME")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    if not (smtp_username and smtp_password):
+        return False
+
+    sender_email = os.getenv("EMAIL_FROM_ADDRESS") or smtp_username
+    sender_name = os.getenv("EMAIL_FROM_NAME", "Ontario Road Test Alert Bot")
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    message = EmailMessage()
+    message["Subject"] = "Reset your Road Test Alert password"
+    message["From"] = formataddr((sender_name, sender_email))
+    message["To"] = recipient_email
+    message.set_content(
+        f"Hello {recipient_name},\n\n"
+        "Use this link to choose a new Road Test Alert password. It expires in one hour.\n\n"
+        f"{reset_link}\n\n"
+        "If you did not request a password reset, you can ignore this email."
+    )
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+            server.ehlo()
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+            server.login(smtp_username, smtp_password)
+            server.send_message(message)
+        return True
+    except Exception:
+        return False
 
 
 def get_matches(profile, available):
@@ -345,6 +388,7 @@ def import_legacy_history_if_matching(db, user_id, profile):
 def expire_sessions():
     with get_db() as db:
         db.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
+        db.execute("DELETE FROM password_reset_tokens WHERE expires_at < ?", (int(time.time()),))
 
 
 class ApiHandler(BaseHTTPRequestHandler):
@@ -507,6 +551,55 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(actual, user["password_hash"]):
                 return self._json(401, {"error": "Email or password is incorrect."})
             return self._json(200, {"user": profile_from_row(user)}, {"Set-Cookie": self._set_session(user["id"])})
+
+        if path == "/api/auth/password-reset/request":
+            generic_message = "If an account exists for that email, a password reset link will be sent."
+            email = str(body.get("email", "")).strip().lower()
+            now = int(time.time())
+            with get_db() as db:
+                user = db.execute("SELECT id,name,email FROM users WHERE email=?", (email,)).fetchone()
+                if user:
+                    recent = db.execute(
+                        "SELECT created_at FROM password_reset_tokens WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
+                        (user["id"],),
+                    ).fetchone()
+                    if recent and recent["created_at"] > now - 60:
+                        return self._json(200, {"message": generic_message})
+            if user:
+                token = secrets.token_urlsafe(32)
+                token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+                with get_db() as db:
+                    db.execute("DELETE FROM password_reset_tokens WHERE user_id=?", (user["id"],))
+                    db.execute(
+                        "INSERT INTO password_reset_tokens(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+                        (token_hash, user["id"], now + 3600, now),
+                    )
+                base_url = os.getenv("APP_BASE_URL", "http://127.0.0.1:5173").rstrip("/")
+                reset_link = f"{base_url}/#reset-password?token={token}"
+                if not send_password_reset_email(user["email"], user["name"], reset_link):
+                    with get_db() as db:
+                        db.execute("DELETE FROM password_reset_tokens WHERE token_hash=?", (token_hash,))
+            return self._json(200, {"message": generic_message})
+
+        if path == "/api/auth/password-reset/complete":
+            token = body.get("token", "")
+            password = body.get("password", "")
+            if not isinstance(token, str) or not token or not isinstance(password, str) or not 8 <= len(password) <= 256:
+                return self._json(400, {"error": "Use a valid reset link and a password between 8 and 256 characters."})
+            token_hash = hashlib.sha256(token.encode("ascii", "ignore")).hexdigest()
+            now = int(time.time())
+            with get_db() as db:
+                reset = db.execute(
+                    "SELECT user_id FROM password_reset_tokens WHERE token_hash=? AND expires_at>=?",
+                    (token_hash, now),
+                ).fetchone()
+                if not reset:
+                    return self._json(400, {"error": "This password reset link is invalid or expired. Request a new one."})
+                salt, password_hash = hash_password(password)
+                db.execute("UPDATE users SET password_salt=?,password_hash=? WHERE id=?", (salt, password_hash, reset["user_id"]))
+                db.execute("DELETE FROM password_reset_tokens WHERE user_id=?", (reset["user_id"],))
+                db.execute("DELETE FROM sessions WHERE user_id=?", (reset["user_id"],))
+            return self._json(200, {"ok": True})
 
         if path == "/api/auth/logout":
             cookie = SimpleCookie()

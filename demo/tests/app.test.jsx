@@ -126,6 +126,32 @@ describe("account form and page components", () => {
     expect(screen.getByLabelText("YOUR NAME")).toBeInTheDocument();
   });
 
+  it("requests a password reset without exposing account lookup details", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: "If an account exists for that email, a password reset link will be sent." }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AuthPage config={config} onAuth={vi.fn()}/>);
+    await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reset it" }));
+    await userEvent.type(screen.getByLabelText("EMAIL ADDRESS"), "driver@example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Send reset link" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("If an account exists for that email");
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/password-reset/request", expect.objectContaining({ method: "POST", body: JSON.stringify({ email: "driver@example.test" }) }));
+  });
+
+  it("completes a password reset from the token in the link", async () => {
+    window.history.replaceState(null, "", "/#reset-password?token=unit-test-token");
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AuthPage config={config} onAuth={vi.fn()}/>);
+    expect(screen.getByRole("heading", { name: "Choose a new password" })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("New password"), "NewPassword8");
+    await userEvent.type(screen.getByLabelText("Confirm new password"), "NewPassword8");
+    await userEvent.click(screen.getByRole("button", { name: "Reset password" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Your password has been reset.");
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/password-reset/complete", expect.objectContaining({ method: "POST", body: JSON.stringify({ token: "unit-test-token", password: "NewPassword8" }) }));
+    window.history.replaceState(null, "", "/");
+  });
+
   it("filters centres and clears the test centre query", async () => {
     const user = userEvent.setup();
     render(<AuthPage config={config} onAuth={vi.fn()}/>);

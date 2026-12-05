@@ -158,6 +158,39 @@ test("saves paused email alerts and automatic check frequency", async ({ page })
   await expect(page.getByLabel("Automatic check frequency")).toHaveValue("360");
 });
 
+test("requests password recovery without revealing whether an account exists", async ({ page }) => {
+  const email = `recovery-${Date.now()}@example.test`;
+  const genericMessage = "If an account exists for that email, a password reset link will be sent.";
+  await page.goto("/");
+  await createAccount(page, { name: "Recovery Driver", email, locations: ["Barrie"] });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Reset it" }).click();
+  await page.getByLabel("EMAIL ADDRESS").fill(email);
+  await page.getByRole("button", { name: "Send reset link" }).click();
+  await expect(page.getByRole("status")).toHaveText(genericMessage);
+
+  await page.getByLabel("EMAIL ADDRESS").fill("missing@example.test");
+  await page.getByRole("button", { name: "Send reset link" }).click();
+  await expect(page.getByRole("status")).toHaveText(genericMessage);
+});
+
+test("accepts a password reset link and returns to sign in", async ({ page }) => {
+  await page.route("**/api/auth/password-reset/complete", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ ok: true }),
+  }));
+  await page.goto("/#reset-password?token=browser-test-token");
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  await page.getByLabel("New password", { exact: true }).fill("NewPassword8");
+  await page.getByLabel("Confirm new password", { exact: true }).fill("NewPassword8");
+  await page.getByRole("button", { name: "Reset password" }).click();
+  await expect(page.getByRole("status")).toHaveText("Your password has been reset. Sign in with your new password.");
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await expect(page).not.toHaveURL(/reset-password/);
+});
+
 test("shows an empty history and rejects an incorrect sign-in", async ({ page }) => {
   const email = `empty-${Date.now()}@example.test`;
   await page.goto("/");
