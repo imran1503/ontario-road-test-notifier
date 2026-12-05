@@ -207,12 +207,11 @@ def fetch_available_dates():
 
 
 def email_credentials_present():
-    return all(os.getenv(key) for key in ("EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY"))
+    return all(os.getenv(key) for key in ("SMTP_USERNAME", "SMTP_PASSWORD"))
 
 
 def send_email(profile, matches):
-    # Reuse the existing EmailJS implementation and its existing server-side credentials.
-    # Keep the import lazy so API accounts work even when checker-only packages are absent.
+    # Reuse the shared SMTP sender; keep the import lazy for checker-only dependencies.
     import check_dates
 
     check_dates.MY_NAME = profile["name"]
@@ -263,10 +262,10 @@ def scan_user(user_id, available=None):
                 try:
                     delivery_status = "sent" if send_email(profile, new_items) else "failed"
                     if delivery_status == "failed":
-                        email_error = "Email delivery failed. Check the existing EmailJS configuration."
+                        email_error = "Email delivery failed. Check the server SMTP settings."
                 except Exception:
                     delivery_status = "failed"
-                    email_error = "Email delivery failed. Check the server's EmailJS configuration and recipient template."
+                    email_error = "Email delivery failed. Check the server SMTP settings and recipient address."
             elif profile["emailAlerts"]:
                 delivery_status = "sent"
             for item in matches:
@@ -295,7 +294,7 @@ def scan_user(user_id, available=None):
 def user_notifications(user_id):
     with get_db() as db:
         rows = db.execute(
-            "SELECT location,test_type,available_date,email_status,found_at FROM notifications WHERE user_id=? ORDER BY available_date DESC, location",
+            "SELECT location,test_type,available_date,email_status,found_at FROM notifications WHERE user_id=? ORDER BY available_date ASC, (found_at IS NULL) ASC, found_at ASC, location",
             (user_id,),
         ).fetchall()
     return [{

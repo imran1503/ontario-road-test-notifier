@@ -8,7 +8,9 @@ const feedFile = join(dataDir, "available-dates.json");
 writeFileSync(feedFile, JSON.stringify({ rows: [
   { testCentre: "Barrie", testType: "G", availableDate: "2030-09-22" },
   { testCentre: "Barrie", testType: "G", availableDate: "2030-10-15" },
+  { testCentre: "Barrie", testType: "G2", availableDate: "2030-09-17" },
   { testCentre: "Orillia", testType: "G", availableDate: "2030-09-20" },
+  { testCentre: "Orillia", testType: "G2", availableDate: "2030-09-18" },
 ] }));
 
 export default defineConfig({
@@ -28,10 +30,8 @@ export default defineConfig({
       ROAD_TEST_DATA_DIR: dataDir,
       ROAD_TEST_FEED_FILE: feedFile,
       ROAD_TEST_SCAN_INTERVAL: "86400",
-      EMAILJS_SERVICE_ID: "",
-      EMAILJS_TEMPLATE_ID: "",
-      EMAILJS_PUBLIC_KEY: "",
-      EMAILJS_PRIVATE_KEY: "",
+      SMTP_USERNAME: "",
+      SMTP_PASSWORD: "",
     },
   },
 });

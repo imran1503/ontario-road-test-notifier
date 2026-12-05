@@ -66,11 +66,15 @@ describe("shared helpers and display components", () => {
   it("renders alert rows, empty state, and opens a selected alert", async () => {
     const onPreview = vi.fn();
     const { rerender } = render(<AlertTable rows={notifications} onPreview={onPreview}/>);
-    expect(screen.getByText("Email sent")).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "EMAIL" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "FOUND DATE" })).toBeInTheDocument();
+    expect(screen.getByText("Jan 1, 2030")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "TYPE" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "EMAIL" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "View alert" }));
     expect(onPreview).toHaveBeenCalledWith(notifications[0]);
     rerender(<AlertTable rows={[{ ...notifications[0], emailStatus: "recorded", foundAt: null }]} onPreview={onPreview}/>);
+    expect(screen.queryByRole("columnheader", { name: "FOUND DATE" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "TYPE" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "EMAIL" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Imported from saved history/)).not.toBeInTheDocument();
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
@@ -107,6 +111,20 @@ describe("API helper", () => {
 
 describe("account form and page components", () => {
   const config = { defaults: {}, availableLocations: ["Barrie", "Orillia"], emailConfigured: false };
+
+  it("shows registration and login choices together and switches forms", async () => {
+    const user = userEvent.setup();
+    render(<AuthPage config={config} onAuth={vi.fn()}/>);
+    expect(screen.getByRole("button", { name: "Register" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Log in" })).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "Log in" }));
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("YOUR NAME")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("BOOKED TEST DATE")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Register" }));
+    expect(screen.getByRole("heading", { name: "Create your account" })).toBeInTheDocument();
+    expect(screen.getByLabelText("YOUR NAME")).toBeInTheDocument();
+  });
 
   it("filters centres and clears the test centre query", async () => {
     const user = userEvent.setup();
