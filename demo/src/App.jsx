@@ -48,15 +48,15 @@ export function SelectedLocations({ locations }) {
 }
 
 export function AlertTable({ rows, onPreview }) {
-  const statuses = { sent: "Email sent", recorded: "Not tracked", failed: "Email failed", none: "Not sent" };
-  const showEmailStatus = rows.some((row) => row.emailStatus === "sent" || row.emailStatus === "failed");
-  const columnCount = showEmailStatus ? 5 : 4;
-  return <div className="table-scroll"><table className="alert-table"><thead><tr><th>TEST DATE</th><th>TEST CENTRE</th><th>TYPE</th>{showEmailStatus && <th>EMAIL</th>}<th aria-label="Actions"></th></tr></thead><tbody>
+  const showType = new Set(rows.map((row) => row.testType).filter(Boolean)).size > 1;
+  const showFoundDate = rows.some((row) => row.foundAt);
+  const columnCount = 3 + Number(showType) + Number(showFoundDate);
+  return <div className="table-scroll"><table className="alert-table"><thead><tr><th>TEST DATE</th>{showFoundDate && <th>FOUND DATE</th>}<th>TEST CENTRE</th>{showType && <th>TYPE</th>}<th aria-label="Actions"></th></tr></thead><tbody>
     {rows.length ? rows.map((row) => <tr key={row.id}>
-      <td><strong>{dateLabel(row.date)}</strong>{row.foundAt && <span className="date-note">Found {dateLabel(row.foundAt.slice(0, 10), { month: "short", day: "numeric" })}</span>}</td>
+      <td><strong>{dateLabel(row.date)}</strong></td>
+      {showFoundDate && <td>{row.foundAt ? dateLabel(row.foundAt.slice(0, 10), { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>}
       <td><span className="centre-name"><span className="centre-dot"><Icon name="pin" size={14}/></span>{row.location}</span></td>
-      <td><span className="license-tag">{row.testType}</span></td>
-      {showEmailStatus && <td><span className={`history-tag status-${row.emailStatus || "recorded"}`}><span/>{statuses[row.emailStatus] || "Not tracked"}</span></td>}
+      {showType && <td><span className="license-tag">{row.testType}</span></td>}
       <td><button className="row-link" onClick={() => onPreview(row)}>View alert</button></td>
     </tr>) : <tr><td colSpan={columnCount} className="empty-table">No matching appointments in your alert history yet. Run a scan to check availability.</td></tr>}
   </tbody></table></div>;
@@ -93,7 +93,7 @@ export function AuthPage({ config, onAuth }) {
   }
 
   return <main className="auth-page"><section className="auth-intro"><a className="auth-brand" href="#home"><span className="brand-mark"><Icon name="check" size={22}/></span><span><strong>ROAD TEST ALERT</strong><small>ONTARIO</small></span></a><div className="auth-message"><p className="eyebrow">EARLIER APPOINTMENTS, LESS WAITING</p><h1>Keep an eye out<br/>for a sooner test.</h1><p>Set your test preferences. We’ll check for earlier dates and email you when one matches.</p><div className="auth-points"><span><Icon name="check" size={15}/> Your centres and test type</span><span><Icon name="check" size={15}/> Automatic email alerts for new matches</span><span><Icon name="check" size={15}/> You stay in control of rebooking</span></div></div><span className="auth-footer">ROAD TEST ALERT · ONTARIO</span></section>
-    <section className="auth-form-wrap"><form className="auth-form" onSubmit={submit}><div className="auth-form-heading"><p className="eyebrow">YOUR ROAD TEST ACCOUNT</p><h2>{mode === "register" ? "Create your account" : "Welcome back"}</h2><p>{mode === "register" ? "Save your preferences and start checking for earlier openings." : "Sign in to see your alert history and settings."}</p></div>
+    <section className="auth-form-wrap"><form className="auth-form" onSubmit={submit}><div className="auth-mode-switch" role="group" aria-label="Choose account action"><button type="button" className={mode === "register" ? "active" : ""} aria-pressed={mode === "register"} onClick={() => { setError(""); setMode("register"); }}>Register</button><button type="button" className={mode === "login" ? "active" : ""} aria-pressed={mode === "login"} onClick={() => { setError(""); setMode("login"); }}>Log in</button></div><div className="auth-form-heading"><p className="eyebrow">YOUR ROAD TEST ACCOUNT</p><h2>{mode === "register" ? "Create your account" : "Welcome back"}</h2><p>{mode === "register" ? "Save your preferences and start checking for earlier openings." : "Sign in to see your alert history and settings."}</p></div>
       {mode === "register" && <label className="form-field"><span>YOUR NAME</span><input value={form.name} onChange={(event) => update("name", event.target.value)} autoComplete="name" maxLength="80" required/></label>}
       <label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} autoComplete="email" maxLength="254" required/></label>
       <label className="form-field"><span>PASSWORD</span><input aria-label="Password" type="password" value={form.password} onChange={(event) => update("password", event.target.value)} autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 8 : 1} maxLength="256" required/><small>{mode === "register" ? "Use at least 8 characters. No symbol or number is required." : "Enter your account password."}</small></label>
@@ -116,7 +116,7 @@ export function EmailPreview({ appointment, onClose, user }) {
   if (!appointment) return null;
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="email-modal" role="dialog" aria-modal="true" aria-labelledby="email-title">
     <div className="modal-top"><span className="email-label">APPOINTMENT ALERT</span><button className="icon-button" onClick={onClose} aria-label="Close alert"><Icon name="close"/></button></div><div className="mail-illustration"><Icon name="mail" size={23}/></div>
-    <h2 id="email-title">An earlier G test date is available</h2><p className="email-greeting">Hello {user.name}, an appointment matching your preferences was found. Check DriveTest for current availability before making any changes.</p>
+    <h2 id="email-title">An earlier {appointment.testType} test date is available</h2><p className="email-greeting">Hello {user.name}, an appointment matching your preferences was found. Check DriveTest for current availability before making any changes.</p>
     <div className="email-details"><div><span>TEST CENTRE</span><strong>{appointment.location}</strong></div><div><span>TEST TYPE</span><strong>{appointment.testType}</strong></div><div><span>AVAILABLE DATE</span><strong>{dateLabel(appointment.date)}</strong></div></div>
     <div className="email-notice">Use the official DriveTest booking service to review the opening and manage your appointment.</div><a className="primary-button email-booking-link" href={DRIVETEST_BOOKING_URL} target="_blank" rel="noopener noreferrer">Book or manage on DriveTest <span aria-hidden="true">↗</span></a><button className="secondary-button modal-done" onClick={onClose}>Close</button>
   </section></div>;

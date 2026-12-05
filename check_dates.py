@@ -1,6 +1,11 @@
 import os
 import json
+import html
 import requests
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formataddr
 from datetime import datetime
 from urllib3 import Retry
 from requests.adapters import HTTPAdapter
@@ -124,71 +129,63 @@ def save_notified(notified_list):
 
 
 def send_email(matches, recipient_email=None, user_name=None):
-    service_id = os.getenv("EMAILJS_SERVICE_ID")
-    template_id = os.getenv("EMAILJS_TEMPLATE_ID")
-    public_key = os.getenv("EMAILJS_PUBLIC_KEY")
-    private_key = os.getenv("EMAILJS_PRIVATE_KEY")
-
-    if not all([service_id, template_id, public_key]):
-        print("EmailJS credentials not set. Skipping email.")
+    smtp_username = os.getenv("SMTP_USERNAME")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    if not (smtp_username and smtp_password):
+        print("SMTP credentials are not configured. Skipping email.")
         return False
 
-    rows_html = ""
-    for match in matches:
-        rows_html += f"""
-        <tr>
-            <td style="padding: 8px; border: 1px solid #ddd;">{match['location']}</td>
-            <td style="padding: 8px; border: 1px solid #ddd;"><strong>{match['test_type']}</strong></td>
-            <td style="padding: 8px; border: 1px solid #ddd;">{match['date']}</td>
-        </tr>
-        """
+    sender_email = os.getenv("EMAIL_FROM_ADDRESS") or smtp_username
+    sender_name = os.getenv("EMAIL_FROM_NAME", "Ontario Road Test Alert Bot")
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
 
+    rows_html = "".join(
+        f"<tr><td style=\"padding:8px;border:1px solid #ddd\">{html.escape(str(match['location']))}</td>"
+        f"<td style=\"padding:8px;border:1px solid #ddd\"><strong>{html.escape(str(match['test_type']))}</strong></td>"
+        f"<td style=\"padding:8px;border:1px solid #ddd\">{html.escape(str(match['date']))}</td></tr>"
+        for match in matches
+    )
     body_html = f"""
-    <table style="border-collapse: collapse; width: 100%; max-width: 600px; font-family: Arial, sans-serif;">
-        <thead>
-            <tr style="background-color: #f2f2f2;">
-                <th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Location</th>
-                <th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Type</th>
-                <th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Date</th>
-            </tr>
-        </thead>
-        <tbody>
-            {rows_html}
-        </tbody>
+    <h2>Road Test Appointment Available!</h2>
+    <p>Hello {html.escape(user_name or MY_NAME)},</p>
+    <p>The bot found the following appointment(s) matching your criteria:</p>
+    <table style="border-collapse:collapse;width:100%;max-width:600px;font-family:Arial,sans-serif">
+      <thead><tr style="background-color:#f2f2f2"><th style="padding:8px;border:1px solid #ddd;text-align:left">Location</th>
+      <th style="padding:8px;border:1px solid #ddd;text-align:left">Type</th><th style="padding:8px;border:1px solid #ddd;text-align:left">Date</th></tr></thead>
+      <tbody>{rows_html}</tbody>
     </table>
-    <p style="font-family: Arial, sans-serif; color: #243b30;">
-        Review current availability and manage your booking on
-        <a href="https://booking.drivetest.ca/" style="color: #0b4f86; font-weight: bold;">the official DriveTest booking site</a>.
+    <p>Review current availability and manage your booking on the
+      <a href="https://booking.drivetest.ca/">official DriveTest booking site</a>.
     </p>
+    <p>Best regards,<br>{html.escape(sender_name)}</p>
     """
-
-    url = "https://api.emailjs.com/api/v1.0/email/send"
-    headers = { "Content-Type": "application/json" }
-    payload = {
-        "service_id": service_id,
-        "template_id": template_id,
-        "user_id": public_key,
-        "template_params": {
-            "from_name": "Road Test Bot",
-            "user_email": recipient_email or "bot@roadtestnotifier.ca",
-            "user_name": user_name or MY_NAME,
-            "message": body_html
-        }
-    }
-    
-    if private_key:
-        payload["accessToken"] = private_key
+    plain_rows = "\n".join(
+        f"{match['location']} · {match['test_type']} · {match['date']}" for match in matches
+    )
+    message = EmailMessage()
+    message["Subject"] = "Road Test Appointment Found"
+    message["From"] = formataddr((sender_name, sender_email))
+    message["To"] = recipient_email or "bot@roadtestnotifier.ca"
+    message.set_content(
+        f"Hello {user_name or MY_NAME},\n\n"
+        "The bot found the following appointment(s) matching your criteria:\n\n"
+        f"{plain_rows}\n\nReview current availability at https://booking.drivetest.ca/\n\n"
+        f"Best regards,\n{sender_name}"
+    )
+    message.add_alternative(body_html, subtype="html")
 
     try:
-        response = requests.post(url, json=payload, headers=headers)
-        if response.status_code == 200:
-            print("Email sent successfully via EmailJS!")
-            return True
-        else:
-            print(f"Failed to send EmailJS. Status: {response.status_code}, Response: {response.text}")
-            return False
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+            server.ehlo()
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+            server.login(smtp_username, smtp_password)
+            server.send_message(message)
+        print("Email sent successfully via SMTP!")
+        return True
     except Exception as e:
-        print(f"Failed to send EmailJS: {e}")
+        print(f"Failed to send SMTP email: {e}")
         return False
 
 

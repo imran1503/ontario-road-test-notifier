@@ -50,28 +50,30 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual(check_dates.load_notified(), [f"id-{i}" for i in range(5, 205)])
 
     def test_send_email_skips_without_credentials(self):
-        env = {key: "" for key in ("EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY", "EMAILJS_PRIVATE_KEY")}
-        with patch.dict(os.environ, env, clear=False), patch.object(check_dates.requests, "post") as post:
+        env = {"SMTP_USERNAME": "", "SMTP_PASSWORD": ""}
+        with patch.dict(os.environ, env, clear=False), patch.object(check_dates.smtplib, "SMTP") as smtp_client:
             self.assertFalse(check_dates.send_email([{"location": "Barrie", "test_type": "G", "date": "September 22, 2026"}], "user@example.com"))
-        post.assert_not_called()
+        smtp_client.assert_not_called()
 
-    def test_send_email_sends_account_details_and_handles_failures(self):
-        env = {"EMAILJS_SERVICE_ID": "service", "EMAILJS_TEMPLATE_ID": "template", "EMAILJS_PUBLIC_KEY": "public", "EMAILJS_PRIVATE_KEY": "private"}
+    def test_send_email_uses_configured_smtp_sender(self):
+        env = {
+            "SMTP_USERNAME": "ontariodrivetestnotification@gmail.com",
+            "SMTP_PASSWORD": "app-password",
+            "EMAIL_FROM_NAME": "Ontario Road Test Alert Bot",
+        }
+        smtp = Mock()
+        smtp.__enter__ = Mock(return_value=smtp)
+        smtp.__exit__ = Mock(return_value=False)
         match = {"location": "Barrie", "test_type": "G", "date": "September 22, 2026"}
-        response = Mock(status_code=200)
-        with patch.dict(os.environ, env, clear=False), patch.object(check_dates.requests, "post", return_value=response) as post:
-            self.assertTrue(check_dates.send_email([match], "person@example.com", "Artemis"))
-            payload = post.call_args.kwargs["json"]
-            self.assertEqual(payload["template_params"]["user_email"], "person@example.com")
-            self.assertEqual(payload["template_params"]["user_name"], "Artemis")
-            self.assertIn("Barrie", payload["template_params"]["message"])
-            self.assertIn('href="https://booking.drivetest.ca/"', payload["template_params"]["message"])
-            self.assertIn("official DriveTest booking site", payload["template_params"]["message"])
-            self.assertEqual(payload["accessToken"], "private")
-        with patch.dict(os.environ, env, clear=False), patch.object(check_dates.requests, "post", return_value=Mock(status_code=500, text="failed")):
-            self.assertFalse(check_dates.send_email([match]))
-        with patch.dict(os.environ, env, clear=False), patch.object(check_dates.requests, "post", side_effect=OSError("offline")):
-            self.assertFalse(check_dates.send_email([match]))
+        with patch.dict(os.environ, env, clear=False), patch.object(check_dates.smtplib, "SMTP", return_value=smtp) as smtp_client:
+            self.assertTrue(check_dates.send_email([match], "person@example.test", "Artemis"))
+        smtp_client.assert_called_once_with("smtp.gmail.com", 587, timeout=30)
+        smtp.login.assert_called_once_with("ontariodrivetestnotification@gmail.com", "app-password")
+        message = smtp.send_message.call_args.args[0]
+        self.assertEqual(message["From"], "Ontario Road Test Alert Bot <ontariodrivetestnotification@gmail.com>")
+        self.assertEqual(message["To"], "person@example.test")
+        self.assertIn("Barrie", message.get_body(preferencelist=("plain",)).get_content())
+        self.assertIn("Barrie", message.get_body(preferencelist=("html",)).get_content())
 
     def test_main_filters_and_only_sends_new_earlier_matches(self):
         raw = json.dumps({"rows": [

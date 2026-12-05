@@ -124,12 +124,11 @@ class ServerFunctionsTests(unittest.TestCase):
             self.assertEqual(app.fetch_available_dates(), [{"location": "Orillia", "testType": "G2", "date": "2030-09-20"}])
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 30)
 
-    def test_email_configuration_and_existing_email_sender_adapter(self):
-        env = {key: "value" for key in ("EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY")}
-        with patch.dict(os.environ, env, clear=False):
-            self.assertTrue(app.email_credentials_present())
-        with patch.dict(os.environ, {key: "" for key in env}, clear=False):
+    def test_smtp_email_configuration_and_existing_email_sender_adapter(self):
+        with patch.dict(os.environ, {"SMTP_USERNAME": "", "SMTP_PASSWORD": ""}, clear=False):
             self.assertFalse(app.email_credentials_present())
+        with patch.dict(os.environ, {"SMTP_USERNAME": "bot@example.test", "SMTP_PASSWORD": "secret"}, clear=False):
+            self.assertTrue(app.email_credentials_present())
         import check_dates
         profile = {"name": "Artemis", "email": "a@example.test"}
         matches = [{"location": "Barrie", "testType": "G", "date": "2030-09-22"}]
@@ -184,7 +183,7 @@ class ServerFunctionsTests(unittest.TestCase):
             for date_value in ("2030-09-22", "2030-09-30"):
                 db.execute("INSERT INTO notifications(user_id,location,test_type,available_date,email_status,found_at) VALUES(?,?,?,?,?,?)", (user_id, "Barrie", "G", date_value, "recorded", "2030-01-01T00:00:00+00:00"))
         result = app.user_notifications(user_id)
-        self.assertEqual([item["date"] for item in result], ["2030-09-30", "2030-09-22"])
+        self.assertEqual([item["date"] for item in result], ["2030-09-22", "2030-09-30"])
         self.assertEqual(result[0]["testType"], "G")
 
     def test_legacy_import_matches_profile_filters_bad_rows_and_runs_once(self):

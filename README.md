@@ -8,7 +8,7 @@ An Ontario road test availability notifier with a GitHub Actions bot and a React
 - **API-Based:** Fetches data directly from the hidden JSON API used by the website (much faster and more reliable than HTML scraping).
 - **Custom Filters:** Only alerts you for the specific cities and license types (G or G2) you care about.
 - **Spam-Free:** Uses a deduplication system (`notified_dates.json`) so you only get an email when a *new* appointment appears, not every time the bot runs.
-- **Beautiful Email Alerts:** Sends an HTML-formatted email via EmailJS with a clean table of available dates.
+- **Beautiful Email Alerts:** Sends an HTML-formatted email through the configured SMTP server with a clean table of available dates.
 - **Self-Updating:** Automatically commits the updated `notified_dates.json` file back to the repository so it never forgets what it has already emailed you about.
 
 ## How It Works
@@ -16,7 +16,7 @@ An Ontario road test availability notifier with a GitHub Actions bot and a React
 1. Every hour, GitHub Actions spins up a virtual machine.
 2. The Python script (`check_dates.py`) fetches the latest available dates from the DriveTest statistics JSON.
 3. It filters the results based on your `MY_LOCATIONS` and `MY_LICENSE_TYPES`.
-4. If a new appointment is found (one that hasn't been emailed before), it uses EmailJS to send you an alert.
+4. If a new appointment is found (one that hasn't been emailed before), it sends you an alert through SMTP.
 5. The bot saves a record of the alert to `notified_dates.json` and commits it to the repository to prevent spamming you on the next run.
 
 
@@ -37,7 +37,7 @@ The web app is the intended way for drivers to use the notification service: peo
 
 The intended release is one hosted web app and API shared by its users. Drivers should be able to register and use the service without cloning this repository or starting a server on their own computer. Each account's profile and alert history must remain available across sessions and app restarts.
 
-This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, connect the dedicated EmailJS sender, and add operational monitoring and account recovery. The hourly scanner must run reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
+This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, configure a dedicated SMTP sender, and add operational monitoring and account recovery. The hourly scanner must run reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
 
 ### Run locally for development
 
@@ -53,7 +53,18 @@ Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). Th
 
 ### Email and local test accounts
 
-Email delivery reuses the existing `check_dates.send_email` function and the EmailJS service, template, and server-side `EMAILJS_*` settings from the root `.env`; credentials are never sent to the browser. Set the template's **To Email** field to `{{user_email}}` so each alert goes to that account's address. The default **From Email** uses the email account connected to the selected EmailJS service.
+Email delivery uses direct SMTP only. Credentials stay on the server and are never sent to the browser.
+
+#### Configure the local `.env` file
+
+1. From the repository root, edit the existing `.env` file. If one does not exist, copy `.env.example` to `.env`. Do not replace an existing `.env`; it may contain other local settings.
+2. Set `SMTP_USERNAME` to `ontariodrivetestnotification@gmail.com` and `SMTP_PASSWORD` to an app password generated for that bot Gmail account. Do not put the app password in a terminal command or commit it to Git.
+3. Set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `EMAIL_FROM_ADDRESS=ontariodrivetestnotification@gmail.com`, and `EMAIL_FROM_NAME=Ontario Road Test Alert Bot`.
+4. Save `.env`, stop the running app, then restart it from `demo` with `npm run dev`. The command belongs in the terminal; SMTP settings belong only in `.env`.
+
+Gmail app passwords require 2-Step Verification. Gmail's standard account sending limit still applies. See Google's [Gmail sending limits](https://support.google.com/mail/answer/22839) and [app password instructions](https://support.google.com/accounts/answer/185833).
+
+Other transactional providers can use the same SMTP configuration if they supply SMTP credentials. For example, Resend currently offers 3,000 emails per month with a 100-per-day cap on its free plan, but requires a verified sending domain; SMTP2GO offers 1,000 per month and 200 per day and also requires a domain or verified sender. See their current [Resend pricing](https://resend.com/pricing) and [SMTP2GO free plan limits](https://support.smtp2go.com/hc/en-gb/articles/223087947-Free-Plan).
 
 These accounts are seeded in the current local database for trying the app. They share the password `password`; all five addresses route to `ontariodrivetestnotification@gmail.com`.
 
@@ -77,4 +88,4 @@ npx playwright install chromium
 npm run test:all
 ```
 
-The end-to-end test launches its own API and Vite server, uses a temporary SQLite database and fixture availability feed, and leaves the app's local account data and EmailJS configuration untouched. GitHub Actions runs these suites for pushes and pull requests.
+The end-to-end test launches its own API and Vite server, uses a temporary SQLite database and fixture availability feed, and leaves the app's local account data and SMTP configuration untouched. GitHub Actions runs these suites for pushes and pull requests.
