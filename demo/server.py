@@ -117,6 +117,7 @@ def init_db():
             locations_json TEXT NOT NULL,
             license_types_json TEXT NOT NULL,
             email_alerts INTEGER NOT NULL DEFAULT 1,
+            email_verified INTEGER NOT NULL DEFAULT 1,
             scan_frequency_minutes INTEGER NOT NULL DEFAULT 120,
             has_seen_intro INTEGER NOT NULL DEFAULT 0,
             last_scan_at TEXT,
@@ -135,6 +136,13 @@ def init_db():
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS password_reset_user ON password_reset_tokens(user_id);
+        CREATE TABLE IF NOT EXISTS email_verification_tokens (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS email_verification_user ON email_verification_tokens(user_id);
         CREATE TABLE IF NOT EXISTS notifications (
             id INTEGER PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -152,6 +160,8 @@ def init_db():
         CREATE INDEX IF NOT EXISTS notifications_user_date ON notifications(user_id, available_date);
         """)
         user_columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+        if "email_verified" not in user_columns:
+            db.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
         if "scan_frequency_minutes" not in user_columns:
             db.execute("ALTER TABLE users ADD COLUMN scan_frequency_minutes INTEGER NOT NULL DEFAULT 120")
         if "has_seen_intro" not in user_columns:
@@ -168,6 +178,7 @@ def profile_from_row(row):
         "locations": json.loads(row["locations_json"]),
         "licenseTypes": json.loads(row["license_types_json"]),
         "emailAlerts": bool(row["email_alerts"]),
+        "emailVerified": bool(row["email_verified"]),
         "scanFrequencyMinutes": row["scan_frequency_minutes"],
         "hasSeenIntro": bool(row["has_seen_intro"]),
         "lastScanAt": row["last_scan_at"],
@@ -270,6 +281,57 @@ def send_password_reset_email(recipient_email, recipient_name, reset_link):
         return False
 
 
+def send_email_verification_email(recipient_email, recipient_name, verification_link):
+    smtp_username = os.getenv("SMTP_USERNAME")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    if not (smtp_username and smtp_password):
+        return False
+
+    sender_email = os.getenv("EMAIL_FROM_ADDRESS") or smtp_username
+    sender_name = os.getenv("EMAIL_FROM_NAME", "Ontario Road Test Alert Bot")
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    message = EmailMessage()
+    message["Subject"] = "Verify your Road Test Alert email"
+    message["From"] = formataddr((sender_name, sender_email))
+    message["To"] = recipient_email
+    message.set_content(
+        f"Hello {recipient_name},\n\n"
+        "Confirm this email address to enable automatic road test alerts. This link expires in 24 hours.\n\n"
+        f"{verification_link}\n\n"
+        "If you did not create a Road Test Alert account, you can ignore this email."
+    )
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+            server.ehlo()
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+            server.login(smtp_username, smtp_password)
+            server.send_message(message)
+        return True
+    except Exception:
+        return False
+
+
+def issue_email_verification(user_id, recipient_email, recipient_name):
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    now = int(time.time())
+    with get_db() as db:
+        db.execute("DELETE FROM email_verification_tokens WHERE user_id=?", (user_id,))
+        db.execute(
+            "INSERT INTO email_verification_tokens(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
+            (token_hash, user_id, now + 24 * 60 * 60, now),
+        )
+    base_url = os.getenv("APP_BASE_URL", "http://127.0.0.1:5173").rstrip("/")
+    verification_link = f"{base_url}/#verify-email?token={token}"
+    if send_email_verification_email(recipient_email, recipient_name, verification_link):
+        return True
+    with get_db() as db:
+        db.execute("DELETE FROM email_verification_tokens WHERE token_hash=?", (token_hash,))
+    return False
+
+
 def get_matches(profile, available):
     booked_date = date.fromisoformat(profile["bookedDate"])
     locations = set(profile["locations"])
@@ -305,7 +367,7 @@ def scan_user(user_id, available=None):
             new_items = [item for item in matches if existing.get((item["location"], item["testType"], item["date"])) not in ("sent", "recorded")]
             delivery_status = "off"
             email_error = None
-            if profile["emailAlerts"] and new_items:
+            if profile["emailAlerts"] and profile["emailVerified"] and new_items:
                 try:
                     delivery_status = "sent" if send_email(profile, new_items) else "failed"
                     if delivery_status == "failed":
@@ -313,14 +375,19 @@ def scan_user(user_id, available=None):
                 except Exception:
                     delivery_status = "failed"
                     email_error = "Email delivery failed. Check the server SMTP settings and recipient address."
-            elif profile["emailAlerts"]:
+            elif profile["emailAlerts"] and profile["emailVerified"]:
                 delivery_status = "sent"
             for item in matches:
                 key = (item["location"], item["testType"], item["date"])
                 status = existing.get(key)
                 if status in ("sent", "recorded"):
                     continue
-                record_status = delivery_status if profile["emailAlerts"] else "recorded"
+                if not profile["emailAlerts"]:
+                    record_status = "recorded"
+                elif not profile["emailVerified"]:
+                    record_status = "pending_verification"
+                else:
+                    record_status = delivery_status
                 db.execute(
                     "INSERT INTO notifications(user_id,location,test_type,available_date,email_status,found_at) "
                     "VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,location,test_type,available_date) "
@@ -389,6 +456,7 @@ def expire_sessions():
     with get_db() as db:
         db.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
         db.execute("DELETE FROM password_reset_tokens WHERE expires_at < ?", (int(time.time()),))
+        db.execute("DELETE FROM email_verification_tokens WHERE expires_at < ?", (int(time.time()),))
 
 
 class ApiHandler(BaseHTTPRequestHandler):
@@ -524,13 +592,14 @@ class ApiHandler(BaseHTTPRequestHandler):
                 salt, password_hash = hash_password(password)
                 with get_db() as db:
                     cursor = db.execute(
-                        "INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,scan_frequency_minutes,created_at) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (profile["name"], profile["email"], salt, password_hash, profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), profile["scanFrequencyMinutes"], datetime.now(timezone.utc).isoformat()),
+                        "INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,email_verified,scan_frequency_minutes,created_at) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (profile["name"], profile["email"], salt, password_hash, profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), 0, profile["scanFrequencyMinutes"], datetime.now(timezone.utc).isoformat()),
                     )
                     user_id = cursor.lastrowid
                     user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
                     import_legacy_history_if_matching(db, user_id, profile)
+                issue_email_verification(user_id, profile["email"], profile["name"])
             except sqlite3.IntegrityError:
                 return self._json(409, {"error": "An account with that email already exists. Sign in instead."})
             except ValueError as error:
@@ -601,6 +670,24 @@ class ApiHandler(BaseHTTPRequestHandler):
                 db.execute("DELETE FROM sessions WHERE user_id=?", (reset["user_id"],))
             return self._json(200, {"ok": True})
 
+        if path == "/api/auth/email-verification/complete":
+            token = body.get("token", "")
+            if not isinstance(token, str) or not token:
+                return self._json(400, {"error": "This verification link is invalid or expired. Request a new one from Account settings."})
+            token_hash = hashlib.sha256(token.encode("ascii", "ignore")).hexdigest()
+            now = int(time.time())
+            with get_db() as db:
+                verification = db.execute(
+                    "SELECT user_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>=?",
+                    (token_hash, now),
+                ).fetchone()
+                if not verification:
+                    return self._json(400, {"error": "This verification link is invalid or expired. Request a new one from Account settings."})
+                db.execute("UPDATE users SET email_verified=1,last_scan_at=NULL WHERE id=?", (verification["user_id"],))
+                db.execute("DELETE FROM email_verification_tokens WHERE user_id=?", (verification["user_id"],))
+                user = db.execute("SELECT * FROM users WHERE id=?", (verification["user_id"],)).fetchone()
+            return self._json(200, {"user": profile_from_row(user)})
+
         if path == "/api/auth/logout":
             cookie = SimpleCookie()
             cookie.load(self.headers.get("Cookie", ""))
@@ -614,6 +701,19 @@ class ApiHandler(BaseHTTPRequestHandler):
         user = self._auth_required()
         if not user:
             return
+        if path == "/api/email-verification/request":
+            if user["email_verified"]:
+                return self._json(200, {"message": "This email address is already verified."})
+            with get_db() as db:
+                recent = db.execute(
+                    "SELECT created_at FROM email_verification_tokens WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
+                    (user["id"],),
+                ).fetchone()
+            if recent and recent["created_at"] > int(time.time()) - 60:
+                return self._json(200, {"message": "A verification link was sent. Check your inbox."})
+            if not issue_email_verification(user["id"], user["email"], user["name"]):
+                return self._json(503, {"error": "Email delivery is not configured or is unavailable. Try again later."})
+            return self._json(200, {"message": "A verification link was sent. Check your inbox."})
         if path == "/api/onboarding/complete":
             with get_db() as db:
                 db.execute("UPDATE users SET has_seen_intro=1 WHERE id=?", (user["id"],))
@@ -650,6 +750,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         if new_password and len(new_password) < 8:
             return self._json(400, {"error": "Use a new password between 8 and 256 characters."})
         credential_change = profile["email"] != user["email"].lower() or bool(new_password)
+        email_changed = profile["email"] != user["email"].lower()
         if credential_change:
             if not isinstance(current_password, str) or not current_password:
                 return self._json(400, {"error": "Enter your current password to change your email or password."})
@@ -663,15 +764,19 @@ class ApiHandler(BaseHTTPRequestHandler):
                 salt, password_hash = hash_password(new_password)
                 password_fields = ",password_salt=?,password_hash=?"
                 password_values = [salt, password_hash]
+            verified_value = 0 if email_changed else int(user["email_verified"])
             with get_db() as db:
                 db.execute(
-                    f"UPDATE users SET name=?,email=?,booked_date=?,locations_json=?,license_types_json=?,email_alerts=?,scan_frequency_minutes=?{password_fields} WHERE id=?",
-                    [profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), profile["scanFrequencyMinutes"], *password_values, user["id"]],
+                    f"UPDATE users SET name=?,email=?,booked_date=?,locations_json=?,license_types_json=?,email_alerts=?,email_verified=?,scan_frequency_minutes=?{password_fields} WHERE id=?",
+                    [profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), verified_value, profile["scanFrequencyMinutes"], *password_values, user["id"]],
                 )
                 row = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
         except sqlite3.IntegrityError:
             return self._json(409, {"error": "That email address is already used by another account."})
-        return self._json(200, {"profile": profile_from_row(row)})
+        updated_profile = profile_from_row(row)
+        if email_changed:
+            issue_email_verification(row["id"], row["email"], row["name"])
+        return self._json(200, {"profile": updated_profile})
 
 
 def load_locations():
@@ -691,7 +796,7 @@ def scheduled_scans():
         time.sleep(SCAN_SCHEDULER_POLL_SECONDS)
         now = datetime.now(timezone.utc)
         with get_db() as db:
-            users = db.execute("SELECT id,last_scan_at,scan_frequency_minutes FROM users WHERE email_alerts=1").fetchall()
+            users = db.execute("SELECT id,last_scan_at,scan_frequency_minutes FROM users WHERE email_alerts=1 AND email_verified=1").fetchall()
         due_users = []
         for user in users:
             last_scan = user["last_scan_at"]

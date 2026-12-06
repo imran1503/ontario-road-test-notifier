@@ -26,6 +26,7 @@ const user = {
   locations: ["Barrie", "Orillia"],
   licenseTypes: ["G"],
   emailAlerts: true,
+  emailVerified: true,
   hasSeenIntro: true,
   lastScanAt: null,
 };
@@ -242,6 +243,16 @@ describe("account form and page components", () => {
     expect(onSave).toHaveBeenCalledWith(updatedUser);
   });
 
+  it("offers a resend action while the account email is unverified", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: "A verification link was sent. Check your inbox." }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ProfileEditor user={{ ...user, emailVerified: false }} locations={["Barrie"]} onSave={vi.fn()}/>);
+    expect(screen.getByText("Verify your email to receive automatic alerts")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Resend verification email" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("A verification link was sent.");
+    expect(fetchMock).toHaveBeenCalledWith("/api/email-verification/request", expect.objectContaining({ method: "POST" }));
+  });
+
   it("requires matching new passwords before saving account settings", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ profile: user }) });
     vi.stubGlobal("fetch", fetchMock);
@@ -261,6 +272,17 @@ describe("account form and page components", () => {
     expect(screen.getByText(/Barrie or Orillia/)).toBeInTheDocument();
     expect(screen.getByText(/October 20, 2030/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Three steps" })).toBeInTheDocument();
+    expect(screen.queryByText("Verify your email to receive automatic alerts")).not.toBeInTheDocument();
+  });
+
+  it("lets an unverified user resend a verification email from the main banner", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: "A verification link was sent. Check your inbox." }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<HowItWorks user={{ ...user, emailVerified: false }}/>);
+    expect(screen.getByText("Verify your email to receive automatic alerts")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Resend verification email" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("A verification link was sent.");
+    expect(fetchMock).toHaveBeenCalledWith("/api/email-verification/request", expect.objectContaining({ method: "POST" }));
   });
 
   it("shows loading and connection errors in the root app", async () => {

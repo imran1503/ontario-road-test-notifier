@@ -116,7 +116,7 @@ export function AuthPage({ config, onAuth }) {
         <label className="form-field"><span>BOOKED TEST DATE</span><input type="date" value={form.bookedDate} onChange={(event) => update("bookedDate", event.target.value)} required/></label>
         <fieldset className="choice-group"><legend>ROAD TEST TYPE</legend>{["G", "G2"].map((type) => <label key={type} className="check-option"><input type="checkbox" checked={form.licenseTypes.includes(type)} onChange={() => toggleList("licenseTypes", type)}/><span>{type}</span></label>)}</fieldset>
         <fieldset className="location-fieldset"><legend>TEST CENTRES</legend><div className="location-search-wrap"><input className="location-search" value={locationSearch} onChange={(event) => setLocationSearch(event.target.value)} placeholder="Find a centre" aria-label="Find a test centre"/>{locationSearch && <button className="location-search-clear" type="button" onClick={() => setLocationSearch("")} aria-label="Clear test centre search">×</button>}</div><div className="location-options">{filteredLocations.map((location) => <label key={location} className="check-option"><input type="checkbox" checked={form.locations.includes(location)} onChange={() => toggleList("locations", location)}/><span>{location}</span></label>)}</div><SelectedLocations locations={form.locations}/></fieldset>
-        <div className={`email-required-note ${config?.emailConfigured ? "ready" : "needs-setup"}`}><span className="email-required-icon"><Icon name="mail" size={17}/></span><span><strong>Automatic email alerts</strong><small>{config?.emailConfigured ? "New matching openings will be emailed to your account address." : "Email delivery needs to be configured on the server before alerts can be sent."}</small></span></div>
+        <div className={`email-required-note ${config?.emailConfigured ? "ready" : "needs-setup"}`}><span className="email-required-icon"><Icon name="mail" size={17}/></span><span><strong>Automatic email alerts</strong><small>{config?.emailConfigured ? "Confirm your email address from the link we send to enable alerts." : "Email delivery needs to be configured on the server before alerts can be sent."}</small></span></div>
       </>}
       {error && <div className="form-error" role="alert">{error}</div>}{message && <div className="form-success" role="status">{message}</div>}
       {!config && <div className="form-error" role="alert">Connecting to the account service…</div>}
@@ -159,6 +159,7 @@ export function ProfileEditor({ user, locations, onSave }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  useEffect(() => setForm((current) => ({ ...current, emailVerified: user.emailVerified })), [user.emailVerified]);
   function update(key, value) { setForm((old) => ({ ...old, [key]: value })); }
   function toggle(key, value) { setForm((old) => ({ ...old, [key]: old[key].includes(value) ? old[key].filter((item) => item !== value) : [...old[key], value] })); }
   async function submit(event) {
@@ -178,6 +179,7 @@ export function ProfileEditor({ user, locations, onSave }) {
     finally { setBusy(false); }
   }
   return <form className="content-card settings-card" onSubmit={submit}><div className="section-heading"><div><p className="eyebrow">ACCOUNT SETTINGS</p><h2>Contact and test preferences</h2><p>Update the details and search filters used for your alerts.</p></div><button type="submit" className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save account settings"}</button></div>
+    {!form.emailVerified && <EmailVerificationNotice email={form.email}/>}
     <div className="profile-form-grid"><label className="form-field"><span>NAME</span><input value={form.name} maxLength="80" onChange={(event) => update("name", event.target.value)} required/></label><label className="form-field"><span>EMAIL ADDRESS</span><input type="email" value={form.email} onChange={(event) => update("email", event.target.value)} required/></label><label className="form-field"><span>BOOKED TEST DATE</span><input type="date" value={form.bookedDate} onChange={(event) => update("bookedDate", event.target.value)} required/></label>
     <label className="form-field"><span>AUTOMATIC CHECK FREQUENCY</span><select aria-label="Automatic check frequency" value={form.scanFrequencyMinutes} onChange={(event) => update("scanFrequencyMinutes", Number(event.target.value))}><option value={60}>Every hour</option><option value={120}>Every 2 hours</option><option value={360}>Every 6 hours</option><option value={720}>Every 12 hours</option><option value={1440}>Once a day</option></select><small>Manual checks stay available anytime.</small></label>
     <label className="settings-alert-preference"><input type="checkbox" checked={form.emailAlerts} onChange={(event) => update("emailAlerts", event.target.checked)}/><span><strong>Email notifications</strong><small>{form.emailAlerts ? "You’ll receive an email when a matching earlier date is found." : "Email notifications are paused. You can turn them back on anytime."}</small></span></label>
@@ -189,9 +191,26 @@ export function ProfileEditor({ user, locations, onSave }) {
   </form>;
 }
 
+export function EmailVerificationNotice({ email }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function resend() {
+    setBusy(true); setMessage(""); setError("");
+    try {
+      const result = await api("/email-verification/request", { method: "POST", body: "{}" });
+      setMessage(result.message);
+    } catch (requestError) { setError(requestError.message); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="email-verification-note"><div><strong>Verify your email to receive automatic alerts</strong><small>We sent a confirmation link to {email}. Open it to finish verifying; this reminder disappears after verification. The link expires in 24 hours.</small>{error && <small className="verification-error" role="alert">{error}</small>}{message && <small className="verification-success" role="status">{message}</small>}</div><button type="button" className="quiet-button" onClick={resend} disabled={busy}>{busy ? "Sending…" : "Resend verification email"}</button></div>;
+}
+
 export function HowItWorks({ user }) {
   const steps = [["01", "Check available appointments", "Each scan checks the latest appointment table."], ["02", "Filter for an earlier test", `Keep ${user.licenseTypes.join(" / ")} tests at ${user.locations.join(" or ")} before ${dateLabel(user.bookedDate)}.`], ["03", "Save and email the match", "New matching dates are saved to your alert history and emailed to your account."]];
-  return <><div className="page-heading"><div><p className="eyebrow">YOUR NOTIFICATION SERVICE</p><h1>How the alerts work</h1><p className="heading-copy">Filter. Compare. Notify. Every scan applies your saved date, centres, and test types.</p></div></div><section className="content-card process-card"><div className="section-heading"><div><p className="eyebrow">FROM CHECK TO EMAIL</p><h2>Three steps</h2><p>The app applies your saved settings on every scan.</p></div></div><div className="process-list">{steps.map(([number, title, description]) => <article key={number}><span className="process-number">{number}</span><div><h3>{title}</h3><p>{description}</p></div><span className="process-complete"><Icon name="check" size={15}/></span></article>)}</div></section></>;
+  return <><div className="page-heading"><div><p className="eyebrow">YOUR NOTIFICATION SERVICE</p><h1>How the alerts work</h1><p className="heading-copy">Filter. Compare. Notify. Every scan applies your saved date, centres, and test types.</p></div></div>{!user.emailVerified && <EmailVerificationNotice email={user.email}/>}<section className="content-card process-card"><div className="section-heading"><div><p className="eyebrow">FROM CHECK TO EMAIL</p><h2>Three steps</h2><p>The app applies your saved settings on every scan.</p></div></div><div className="process-list">{steps.map(([number, title, description]) => <article key={number}><span className="process-number">{number}</span><div><h3>{title}</h3><p>{description}</p></div><span className="process-complete"><Icon name="check" size={15}/></span></article>)}</div></section></>;
 }
 
 export function App() {
@@ -206,6 +225,7 @@ export function App() {
   const [search, setSearch] = useState("");
   const [preview, setPreview] = useState(null);
   const [toast, setToast] = useState(null);
+  const [emailVerificationNotice, setEmailVerificationNotice] = useState(null);
   const [scanning, setScanning] = useState(false);
 
   async function loadAccount(currentUser) {
@@ -228,10 +248,60 @@ export function App() {
   useEffect(() => {
     Promise.all([api("/config"), api("/me")]).then(async ([appConfig, me]) => {
       setConfig(appConfig);
-      if (me.user) await loadAccount(me.user);
+      let currentUser = me.user;
+      if (window.location.hash.startsWith("#verify-email")) {
+        const token = new URLSearchParams(window.location.hash.split("?")[1] || "").get("token") || "";
+        try {
+          const result = await api("/auth/email-verification/complete", { method: "POST", body: JSON.stringify({ token }) });
+          setEmailVerificationNotice({ success: true, message: "Your email is verified. Automatic alerts are now enabled." });
+          if (currentUser?.id === result.user.id) currentUser = result.user;
+          if (currentUser) setToast({ title: "Email verified", message: "Automatic alerts are now enabled." });
+        } catch (error) {
+          setEmailVerificationNotice({ success: false, message: error.message });
+        }
+        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+      }
+      if (currentUser) await loadAccount(currentUser);
     }).catch((error) => setConnectionError(error.message || "Cannot connect to the account service."))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    async function completeVerificationFromHash() {
+      if (!window.location.hash.startsWith("#verify-email")) return;
+      const token = new URLSearchParams(window.location.hash.split("?")[1] || "").get("token") || "";
+      try {
+        const result = await api("/auth/email-verification/complete", { method: "POST", body: JSON.stringify({ token }) });
+        setEmailVerificationNotice({ success: true, message: "Your email is verified. Automatic alerts are now enabled." });
+        if (user?.id === result.user.id) setUser(result.user);
+        if (user) setToast({ title: "Email verified", message: "Automatic alerts are now enabled." });
+      } catch (error) {
+        setEmailVerificationNotice({ success: false, message: error.message });
+      }
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    }
+    window.addEventListener("hashchange", completeVerificationFromHash);
+    return () => window.removeEventListener("hashchange", completeVerificationFromHash);
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || user.emailVerified) return undefined;
+    async function refreshVerificationStatus() {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const result = await api("/me");
+        if (result.user?.id === user.id) setUser(result.user);
+      } catch {
+        // Keep the reminder visible if the account service is temporarily unavailable.
+      }
+    }
+    window.addEventListener("focus", refreshVerificationStatus);
+    document.addEventListener("visibilitychange", refreshVerificationStatus);
+    return () => {
+      window.removeEventListener("focus", refreshVerificationStatus);
+      document.removeEventListener("visibilitychange", refreshVerificationStatus);
+    };
+  }, [user]);
 
   const filtered = useMemo(() => notifications.filter((item) => (locationFilter === "all" || item.location === locationFilter) && (!search.trim() || `${item.location} ${item.date} ${dateLabel(item.date)}`.toLowerCase().includes(search.trim().toLowerCase()))), [notifications, locationFilter, search]);
 
@@ -272,11 +342,11 @@ export function App() {
   }
 
   if (loading) return <div className="loading-screen"><span className="loading-mark"><Icon name="refresh"/></span><p>Connecting to Road Test Alert…</p></div>;
-  if (!user) return <><AuthPage config={config} onAuth={(newUser) => loadAccount(newUser).catch((error) => setConnectionError(error.message))}/>{(connectionError || toast) && <div className="auth-error" role="alert">{connectionError || toast?.message}</div>}</>;
+  if (!user) return <>{emailVerificationNotice && <div className={emailVerificationNotice.success ? "form-success auth-verification-result" : "form-error auth-verification-result"} role={emailVerificationNotice.success ? "status" : "alert"}>{emailVerificationNotice.message}</div>}<AuthPage config={config} onAuth={(newUser) => loadAccount(newUser).catch((error) => setConnectionError(error.message))}/>{(connectionError || toast) && <div className="auth-error" role="alert">{connectionError || toast?.message}</div>}</>;
   const navItems = [["overview", "Overview", "overview"], ["history", "Alert history", "history"], ["settings", "Account", "settings"], ["process", "How it works", "process"]];
 
   return <div className="app-shell"><aside className="sidebar"><a className="brand" href="#overview" onClick={() => setView("overview")}><span className="brand-mark"><Icon name="check" size={22}/></span><span><strong>ROAD TEST ALERT</strong><small>ONTARIO</small></span></a><div className="sidebar-label">YOUR ACCOUNT</div><nav className="side-nav" aria-label="Main navigation">{navItems.map(([id, label, icon]) => <button key={id} className={`nav-item ${view === id ? "active" : ""}`} onClick={() => setView(id)}>{id !== "history" && <Icon name={icon}/>}<span>{label}</span></button>)}</nav></aside>
-    <main className="main-panel"><header className="app-topbar"><div className="mobile-brand"><span className="brand-mark"><Icon name="check" size={20}/></span><strong>ROAD TEST ALERT</strong></div><div className="topbar-right">{!emailConfigured && <button type="button" className="topbar-email-status email-status-warning" onClick={() => setView("settings")} aria-label="Email setup needed. Open account settings" title="Email alerts are unavailable until server setup is complete"><span className="topbar-status-icon"><Icon name="mail" size={16}/></span><span className="topbar-email-copy"><strong>Email setup needed</strong><small>Email alerts unavailable</small></span><i className="email-warning-dot"/></button>}<div className={`topbar-account ${!emailConfigured ? "has-email-warning" : ""}`}><span className="profile-avatar">{user.name[0].toUpperCase()}</span><span className="topbar-account-copy"><strong>{user.name}</strong><small>{user.email}</small></span><button className="topbar-signout" onClick={signOut}>Sign out</button></div></div></header>
+    <main className="main-panel"><header className="app-topbar"><div className="mobile-brand"><span className="brand-mark"><Icon name="check" size={20}/></span><strong>ROAD TEST ALERT</strong></div><div className="topbar-right">{!emailConfigured && <button type="button" className="topbar-email-status email-status-warning" onClick={() => setView("settings")} aria-label="Email setup needed. Open account settings" title="Email alerts are unavailable until server setup is complete"><span className="topbar-status-icon"><Icon name="mail" size={16}/></span><span className="topbar-email-copy"><strong>Email setup needed</strong><small>Email alerts unavailable</small></span><i className="email-warning-dot"/></button>}{emailConfigured && !user.emailVerified && view !== "process" && view !== "settings" && <button type="button" className="topbar-email-status email-status-warning" onClick={() => setView("settings")} aria-label="Email verification needed. Open account settings" title="Verify your account email to receive alerts"><span className="topbar-status-icon"><Icon name="mail" size={16}/></span><span className="topbar-email-copy"><strong>Verify your email</strong><small>Alerts start after verification</small></span><i className="email-warning-dot"/></button>}<div className={`topbar-account ${!emailConfigured || (!user.emailVerified && view !== "process" && view !== "settings") ? "has-email-warning" : ""}`}><span className="profile-avatar">{user.name[0].toUpperCase()}</span><span className="topbar-account-copy"><strong>{user.name}</strong><small>{user.email}</small></span><button className="topbar-signout" onClick={signOut}>Sign out</button></div></div></header>
       <div className="main-content">{view === "overview" && <Overview user={user} notifications={notifications} onScan={runScan} onPreview={setPreview} onHistory={() => setView("history")} scanning={scanning}/>}{view === "history" && <><div className="page-heading"><div><p className="eyebrow">ALERT HISTORY</p><h1>Notification history</h1><p className="heading-copy">Review matches found by your account’s scans.</p></div><button className="secondary-button" onClick={exportCsv}><Icon name="download"/>Download CSV</button></div><div className="history-toolbar"><label className="search-field"><span className="search-glyph">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search date or centre" aria-label="Search alert history"/></label><label className="select-wrap"><span>TEST CENTRE</span><select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}><option value="all">All centres</option>{user.locations.map((location) => <option key={location}>{location}</option>)}</select></label><span className="results-count">{filtered.length} {filtered.length === 1 ? "record" : "records"}</span></div><section className="content-card history-card"><div className="section-heading"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Earlier appointment dates</h2><p>Each location, test type, and date is stored once for your account.</p></div><span className="history-total"><Icon name="check" size={15}/> Private to your account</span></div><AlertTable rows={filtered} onPreview={setPreview}/></section></>}{view === "settings" && <><div className="page-heading"><div><p className="eyebrow">ACCOUNT SETTINGS</p><h1>Account</h1><p className="heading-copy">Manage your login details and road test preferences.</p></div></div><ProfileEditor user={user} locations={config.availableLocations} onSave={setUser}/></>}{view === "process" && <HowItWorks user={user}/>}</div>
       <footer className="app-footer"><span>ROAD TEST ALERT · ONTARIO</span><a href="https://github.com/imran1503/ontario-road-test-notifier" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a><span>Your profile and alert history are private to your account.</span></footer>
     </main>

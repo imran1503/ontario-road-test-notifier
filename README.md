@@ -27,7 +27,7 @@ The web app is the intended way for drivers to use the notification service: peo
 
 ### How a driver uses it
 
-1. Create an account with an email address, booked test date, G or G2 class, and one or more test centres.
+1. Create an account with an email address, booked test date, G or G2 class, and one or more test centres. Confirm the email address from the link we send to enable automatic alerts.
 2. On first sign-in, review “How it works.” The overview is the landing page on later visits.
 3. Automatic checks use the interval selected in Account settings. A driver can also start a manual check from Overview.
 4. Matching earlier dates appear in alert history and are emailed to the account address. The email and account overview link to DriveTest so the driver can check the opening and manage their appointment.
@@ -38,7 +38,7 @@ The web app is the intended way for drivers to use the notification service: peo
 
 The intended release is one hosted web app and API shared by its users. Drivers should be able to register and use the service without cloning this repository or starting a server on their own computer. Each account's profile and alert history must remain available across sessions and app restarts.
 
-This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, set `APP_BASE_URL` to the public app URL, configure a dedicated SMTP sender, add email verification and operational monitoring, and ensure the scheduled scanner runs reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
+This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, set `APP_BASE_URL` to the public app URL, configure a dedicated SMTP sender, add operational monitoring, and ensure the scheduled scanner runs reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
 
 ### Run locally for development
 
@@ -67,7 +67,7 @@ Gmail app passwords require 2-Step Verification. Gmail's standard account sendin
 
 Other transactional providers can use the same SMTP configuration if they supply SMTP credentials. For example, Resend currently offers 3,000 emails per month with a 100-per-day cap on its free plan, but requires a verified sending domain; SMTP2GO offers 1,000 per month and 200 per day and also requires a domain or verified sender. See their current [Resend pricing](https://resend.com/pricing) and [SMTP2GO free plan limits](https://support.smtp2go.com/hc/en-gb/articles/223087947-Free-Plan).
 
-These accounts are seeded in the current local database for trying the app. They share the password `password`; all five addresses route to `ontariodrivetestnotification@gmail.com`.
+These accounts are seeded in the current local database for trying the app. They share the password `password`; all ten addresses route to `ontariodrivetestnotification@gmail.com`.
 
 | Email | Booked test date |
 |---|---|
@@ -76,6 +76,11 @@ These accounts are seeded in the current local database for trying the app. They
 | `ontariodrivetestnotification+test3@gmail.com` | April 9, 2027 |
 | `ontariodrivetestnotification+test4@gmail.com` | May 16, 2027 |
 | `ontariodrivetestnotification+test5@gmail.com` | May 17, 2027 |
+| `ontariodrivetestnotification+test6@gmail.com` | June 30, 2027 |
+| `ontariodrivetestnotification+test7@gmail.com` | July 24, 2027 |
+| `ontariodrivetestnotification+test8@gmail.com` | August 15, 2027 |
+| `ontariodrivetestnotification+test9@gmail.com` | September 19, 2027 |
+| `ontariodrivetestnotification+test10@gmail.com` | November 5, 2027 |
 
 The local test accounts are not recreated automatically if the SQLite database is deleted or reset.
 

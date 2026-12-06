@@ -79,11 +79,13 @@ class ServerFunctionsTests(unittest.TestCase):
         with app.get_db() as db:
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
             db.execute("INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,created_at) VALUES(?,?,?,?,?,?,?,?,?)", ("Old", "old@example.test", b"s", b"h", "2030-10-20", "[]", '["G"]', 0, "now"))
+            db.execute("ALTER TABLE users DROP COLUMN email_verified")
             db.execute("ALTER TABLE users DROP COLUMN scan_frequency_minutes")
         app.init_db()
         with app.get_db() as db:
-            row = db.execute("SELECT email_alerts,scan_frequency_minutes FROM users WHERE email='old@example.test'").fetchone()
+            row = db.execute("SELECT email_alerts,email_verified,scan_frequency_minutes FROM users WHERE email='old@example.test'").fetchone()
             self.assertEqual(row["email_alerts"], 0)
+            self.assertEqual(row["email_verified"], 1)
             self.assertEqual(row["scan_frequency_minutes"], 120)
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertTrue({"users", "sessions", "notifications", "legacy_migration"}.issubset(tables))
@@ -94,6 +96,7 @@ class ServerFunctionsTests(unittest.TestCase):
             row = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
             self.assertEqual(app.profile_from_row(row)["bookedDate"], "2030-10-20")
             self.assertTrue(app.profile_from_row(row)["emailAlerts"])
+            self.assertTrue(app.profile_from_row(row)["emailVerified"])
             self.assertEqual(app.profile_from_row(row)["scanFrequencyMinutes"], 120)
         salt, password_hash = app.hash_password("secret123")
         self.assertEqual(len(salt), 16)
@@ -150,6 +153,14 @@ class ServerFunctionsTests(unittest.TestCase):
         with patch.dict(os.environ, {"SMTP_USERNAME": "", "SMTP_PASSWORD": ""}):
             self.assertFalse(app.send_password_reset_email("driver@example.test", "Test Driver", "https://alerts.example.test/reset"))
 
+    def test_email_verification_sender_uses_configured_smtp_and_link(self):
+        with patch.dict(os.environ, {"SMTP_USERNAME": "bot@example.test", "SMTP_PASSWORD": "secret"}), patch.object(app.smtplib, "SMTP") as smtp:
+            self.assertTrue(app.send_email_verification_email("driver@example.test", "Test Driver", "https://alerts.example.test/verify#token"))
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        self.assertEqual(message["To"], "driver@example.test")
+        self.assertIn("https://alerts.example.test/verify#token", message.get_content())
+        self.assertIn("expires in 24 hours", message.get_content())
+
     def test_get_matches_filters_deduplicates_and_sorts(self):
         profile = {"bookedDate": "2030-10-20", "locations": ["Barrie"], "licenseTypes": ["G"]}
         rows = [
@@ -199,6 +210,23 @@ class ServerFunctionsTests(unittest.TestCase):
         self.assertEqual(result["emailStatus"], "off")
         send.assert_not_called()
         self.assertEqual(app.user_notifications(user_id)[0]["emailStatus"], "recorded")
+
+    def test_unverified_matches_wait_for_email_verification_before_sending(self):
+        user_id = self.add_user({"email": "unverified@example.test"})
+        with app.get_db() as db:
+            db.execute("UPDATE users SET email_verified=0 WHERE id=?", (user_id,))
+        available = [{"location": "Barrie", "testType": "G", "date": "2030-09-22"}]
+        with patch.object(app, "send_email", return_value=True) as send:
+            pending = app.scan_user(user_id, available)
+            self.assertEqual(pending["emailStatus"], "off")
+            self.assertEqual(app.user_notifications(user_id)[0]["emailStatus"], "pending_verification")
+            send.assert_not_called()
+            with app.get_db() as db:
+                db.execute("UPDATE users SET email_verified=1 WHERE id=?", (user_id,))
+            verified = app.scan_user(user_id, available)
+        self.assertEqual((verified["new"], verified["emailStatus"]), (1, "sent"))
+        send.assert_called_once()
+        self.assertEqual(app.user_notifications(user_id)[0]["emailStatus"], "sent")
 
     def test_user_notifications_maps_and_orders_database_rows(self):
         user_id = self.add_user()
@@ -252,9 +280,11 @@ class ServerFunctionsTests(unittest.TestCase):
         first = self.add_user({"email": "one@example.test"})
         second = self.add_user({"email": "two@example.test"})
         paused = self.add_user({"email": "paused@example.test"}, email_alerts=0)
+        unverified = self.add_user({"email": "unverified@example.test"})
         with app.get_db() as db:
             db.execute("UPDATE users SET last_scan_at=?,scan_frequency_minutes=1440 WHERE id=?", (datetime.now(timezone.utc).isoformat(), second))
             db.execute("UPDATE users SET last_scan_at=?,scan_frequency_minutes=60 WHERE id=?", ((datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(), first))
+            db.execute("UPDATE users SET last_scan_at=?,email_verified=0 WHERE id=?", ((datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(), unverified))
         class StopLoop(Exception):
             pass
         with patch.object(app.time, "sleep", side_effect=[None, StopLoop]), patch.object(app, "fetch_available_dates", return_value=[{"location": "Barrie", "testType": "G", "date": "2030-09-22"}]) as fetch, patch.object(app, "scan_user") as scan:
@@ -263,6 +293,7 @@ class ServerFunctionsTests(unittest.TestCase):
         fetch.assert_called_once_with()
         self.assertEqual([call.args[0] for call in scan.call_args_list], [first])
         self.assertNotIn(paused, [call.args[0] for call in scan.call_args_list])
+        self.assertNotIn(unverified, [call.args[0] for call in scan.call_args_list])
 
     def test_main_initializes_expires_starts_scheduler_and_closes_server(self):
         fake_server = Mock()
@@ -356,6 +387,61 @@ class ApiEndpointTests(unittest.TestCase):
             row = db.execute("SELECT email_alerts,scan_frequency_minutes FROM users WHERE email=?", (PROFILE["email"],)).fetchone()
         self.assertEqual((row["email_alerts"], row["scan_frequency_minutes"]), (0, 360))
         self.assertEqual(self.request("PUT", "/api/profile", {**updated, "scanFrequencyMinutes": 5}, cookie=cookie)[0], 400)
+
+    def test_email_verification_resend_and_completion_enable_alerts(self):
+        with patch.object(app, "send_email_verification_email", return_value=False):
+            status, body, cookie = self.register()
+        self.assertEqual(status, 201)
+        self.assertFalse(body["user"]["emailVerified"])
+        with patch.object(app, "send_email_verification_email", return_value=True) as send, patch.dict(os.environ, {"APP_BASE_URL": "https://alerts.example.test"}):
+            status, result, _ = self.request("POST", "/api/email-verification/request", {}, cookie=cookie)
+            self.assertEqual((status, result["message"]), (200, "A verification link was sent. Check your inbox."))
+            send.assert_called_once_with(PROFILE["email"], PROFILE["name"], send.call_args.args[2])
+            verification_link = send.call_args.args[2]
+            token = verification_link.split("token=", 1)[1]
+            self.assertTrue(verification_link.startswith("https://alerts.example.test/#verify-email?token="))
+            with app.get_db() as db:
+                row = db.execute("SELECT token_hash FROM email_verification_tokens").fetchone()
+            self.assertEqual(row["token_hash"], hashlib.sha256(token.encode("ascii")).hexdigest())
+            status, _, _ = self.request("POST", "/api/email-verification/request", {}, cookie=cookie)
+            self.assertEqual(status, 200)
+            send.assert_called_once()
+        with app.get_db() as db:
+            db.execute("UPDATE users SET last_scan_at=? WHERE email=?", (datetime.now(timezone.utc).isoformat(), PROFILE["email"]))
+
+        status, result, _ = self.request("POST", "/api/auth/email-verification/complete", {"token": token})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["user"]["emailVerified"])
+        self.assertIsNone(result["user"]["lastScanAt"])
+        self.assertTrue(self.request("GET", "/api/me", cookie=cookie)[1]["user"]["emailVerified"])
+        self.assertEqual(self.request("POST", "/api/auth/email-verification/complete", {"token": token})[0], 400)
+        self.assertEqual(self.request("POST", "/api/email-verification/request", {}, cookie=cookie)[1]["message"], "This email address is already verified.")
+
+    def test_registration_sends_a_hashed_email_verification_link(self):
+        with patch.object(app, "send_email_verification_email", return_value=True) as send, patch.dict(os.environ, {"APP_BASE_URL": "https://alerts.example.test"}):
+            status, body, _ = self.register()
+        self.assertEqual(status, 201)
+        self.assertFalse(body["user"]["emailVerified"])
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[:2], (PROFILE["email"], PROFILE["name"]))
+        verification_link = send.call_args.args[2]
+        token = verification_link.split("token=", 1)[1]
+        self.assertTrue(verification_link.startswith("https://alerts.example.test/#verify-email?token="))
+        with app.get_db() as db:
+            saved_hash = db.execute("SELECT token_hash FROM email_verification_tokens").fetchone()["token_hash"]
+        self.assertEqual(saved_hash, hashlib.sha256(token.encode("ascii")).hexdigest())
+
+    def test_changing_email_requires_verification_again(self):
+        with patch.object(app, "send_email_verification_email", return_value=False):
+            _, _, cookie = self.register()
+        with app.get_db() as db:
+            db.execute("UPDATE users SET email_verified=1 WHERE email=?", (PROFILE["email"],))
+        updated = {**PROFILE, "email": "new-address@example.test", "currentPassword": "Password8"}
+        with patch.object(app, "send_email_verification_email", return_value=True) as send:
+            status, result, _ = self.request("PUT", "/api/profile", updated, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertFalse(result["profile"]["emailVerified"])
+        self.assertEqual(send.call_args.args[:2], ("new-address@example.test", PROFILE["name"]))
 
     def test_password_reset_hides_account_lookup_and_tokens_are_single_use(self):
         _, _, cookie = self.register()

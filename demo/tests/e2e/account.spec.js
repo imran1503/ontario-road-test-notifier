@@ -69,7 +69,7 @@ test("updates password and centre, scans matches, and exports account history", 
   await page.getByRole("button", { name: "Overview" }).click();
   await expect(page.getByText("Oct 10, 2030", { exact: true })).toBeVisible();
   await scan(page);
-  await expect(page.getByRole("status")).toContainText("Matches found, email failed");
+  await expect(page.getByRole("status")).toContainText("Earlier dates found");
   await expect(page.getByText("September 20, 2030").first()).toBeVisible();
   await expect(page.getByText("September 22, 2030")).toHaveCount(0);
   await expect(page.getByText("October 15, 2030")).toHaveCount(0);
@@ -173,6 +173,65 @@ test("requests password recovery without revealing whether an account exists", a
   await page.getByLabel("EMAIL ADDRESS").fill("missing@example.test");
   await page.getByRole("button", { name: "Send reset link" }).click();
   await expect(page.getByRole("status")).toHaveText(genericMessage);
+});
+
+test("verifies an email from its confirmation link", async ({ page }) => {
+  await page.route("**/api/auth/email-verification/complete", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ user: { id: 21, email: "verified@example.test", emailVerified: true } }),
+  }));
+  await page.goto("/#verify-email?token=browser-test-token");
+  await expect(page.getByRole("status")).toHaveText("Your email is verified. Automatic alerts are now enabled.");
+  await expect(page).not.toHaveURL(/verify-email/);
+});
+
+test("shows the verification action in the main banner and sends another link", async ({ page }) => {
+  const email = `verify-${Date.now()}@example.test`;
+  await page.goto("/");
+  await createAccount(page, { name: "Verify Driver", email, locations: ["Barrie"] });
+  await page.getByRole("button", { name: "How it works", exact: true }).click();
+  await expect(page.getByText("Verify your email to receive automatic alerts")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Email verification needed. Open account settings" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Resend verification email" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Email delivery is not configured or is unavailable. Try again later.");
+});
+
+test("removes the verification banner after the email is verified", async ({ page }) => {
+  const email = `verified-${Date.now()}@example.test`;
+  await page.goto("/");
+  await createAccount(page, { name: "Verified Driver", email, locations: ["Barrie"] });
+  const { user } = await page.evaluate(async () => (await fetch("/api/me")).json());
+  await page.route("**/api/auth/email-verification/complete", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ user: { ...user, emailVerified: true } }),
+  }));
+  await page.getByRole("button", { name: "How it works", exact: true }).click();
+  await expect(page.getByText("Verify your email to receive automatic alerts")).toBeVisible();
+
+  await page.goto("/#verify-email?token=browser-test-token");
+  await expect(page.getByRole("status")).toContainText("Email verified");
+  await expect(page.getByText("Verify your email to receive automatic alerts")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Email verification needed. Open account settings" })).toHaveCount(0);
+});
+
+test("refreshes verification status when returning to the app", async ({ page }) => {
+  const email = `returning-${Date.now()}@example.test`;
+  await page.goto("/");
+  await createAccount(page, { name: "Returning Driver", email, locations: ["Barrie"] });
+  const { user } = await page.evaluate(async () => (await fetch("/api/me")).json());
+  await page.route("**/api/me", (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ user: { ...user, emailVerified: true } }),
+  }));
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(page.getByText("Verify your email to receive automatic alerts")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Verify your email to receive automatic alerts")).toHaveCount(0);
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Email verification needed. Open account settings" })).toHaveCount(0);
 });
 
 test("accepts a password reset link and returns to sign in", async ({ page }) => {
