@@ -1,10 +1,16 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+const projectPython = path.join(
+  root, "..", ".venv",
+  ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]),
+);
+const python = process.env.PYTHON
+  || (existsSync(projectPython) ? projectPython : (process.platform === "win32" ? "python" : "python3"));
 const apiPort = Number(process.env.ROAD_TEST_API_PORT || 8766);
 const children = [];
 let stopping = false;

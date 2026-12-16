@@ -1,8 +1,8 @@
-"""Local API for the Road Test Alert web app.
+"""API for the Road Test Alert web app.
 
-Uses only Python's standard library. Passwords are PBKDF2 hashes, sessions are
-opaque random tokens stored as SHA-256 hashes, and the SQLite database is kept
-under demo/data (git-ignored).
+Passwords are PBKDF2 hashes and sessions are opaque random tokens stored as
+SHA-256 hashes. PostgreSQL is used when DATABASE_URL is configured. Local
+development can also use SQLite under demo/data.
 """
 
 import ast
@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from demo.postgres import PostgresIntegrityError, connect_postgres, migrate_postgres
 DATA_DIR = Path(os.getenv("ROAD_TEST_DATA_DIR", APP_DIR / "data"))
 DB_FILE = DATA_DIR / "road_test_alerts.sqlite3"
 CHECKER_FILE = ROOT / "check_dates.py"
@@ -89,6 +90,18 @@ def read_local_defaults():
 
 @contextmanager
 def get_db():
+    if postgres_enabled():
+        connection = connect_postgres(os.environ.get("DATABASE_URL", ""))
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_FILE, timeout=15)
     connection.row_factory = sqlite3.Row
@@ -104,7 +117,19 @@ def get_db():
         connection.close()
 
 
+def postgres_enabled():
+    mode = os.getenv("ROAD_TEST_DB_MODE", "").lower()
+    if mode not in ("", "sqlite", "postgres"):
+        raise RuntimeError("ROAD_TEST_DB_MODE must be sqlite or postgres.")
+    return mode == "postgres" or (not mode and bool(os.getenv("DATABASE_URL")))
+
+
 def init_db():
+    if postgres_enabled():
+        with get_db() as db:
+            migrate_postgres(db)
+        return
+
     with get_db() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
@@ -421,6 +446,9 @@ def user_notifications(user_id):
 
 
 def import_legacy_history_if_matching(db, user_id, profile):
+    if postgres_enabled():
+        # The repository's legacy history belongs to local development only.
+        return
     defaults = read_local_defaults()
     same_profile = (
         profile["name"] == defaults["name"]
@@ -446,10 +474,10 @@ def import_legacy_history_if_matching(db, user_id, profile):
         if location not in profile["locations"] or test_type not in profile["licenseTypes"] or available_date > profile["bookedDate"]:
             continue
         db.execute(
-            "INSERT OR IGNORE INTO notifications(user_id,location,test_type,available_date,email_status,found_at) VALUES(?,?,?,?,?,NULL)",
+            "INSERT INTO notifications(user_id,location,test_type,available_date,email_status,found_at) VALUES(?,?,?,?,?,NULL) ON CONFLICT DO NOTHING",
             (user_id, location, test_type, available_date, "recorded"),
         )
-    db.execute("INSERT OR IGNORE INTO legacy_migration(id,user_id) VALUES(1,?)", (user_id,))
+    db.execute("INSERT INTO legacy_migration(id,user_id) VALUES(1,?) ON CONFLICT DO NOTHING", (user_id,))
 
 
 def expire_sessions():
@@ -593,14 +621,14 @@ class ApiHandler(BaseHTTPRequestHandler):
                 with get_db() as db:
                     cursor = db.execute(
                         "INSERT INTO users(name,email,password_salt,password_hash,booked_date,locations_json,license_types_json,email_alerts,email_verified,scan_frequency_minutes,created_at) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
                         (profile["name"], profile["email"], salt, password_hash, profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), 0, profile["scanFrequencyMinutes"], datetime.now(timezone.utc).isoformat()),
                     )
-                    user_id = cursor.lastrowid
+                    user_id = cursor.fetchone()["id"]
                     user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
                     import_legacy_history_if_matching(db, user_id, profile)
                 issue_email_verification(user_id, profile["email"], profile["name"])
-            except sqlite3.IntegrityError:
+            except (sqlite3.IntegrityError, PostgresIntegrityError):
                 return self._json(409, {"error": "An account with that email already exists. Sign in instead."})
             except ValueError as error:
                 return self._json(400, {"error": str(error)})
@@ -771,7 +799,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                     [profile["name"], profile["email"], profile["bookedDate"], json.dumps(profile["locations"]), json.dumps(profile["licenseTypes"]), int(profile["emailAlerts"]), verified_value, profile["scanFrequencyMinutes"], *password_values, user["id"]],
                 )
                 row = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-        except sqlite3.IntegrityError:
+        except (sqlite3.IntegrityError, PostgresIntegrityError):
             return self._json(409, {"error": "That email address is already used by another account."})
         updated_profile = profile_from_row(row)
         if email_changed:

@@ -32,6 +32,9 @@ PROFILE = {
 
 class ServerFunctionsTests(unittest.TestCase):
     def setUp(self):
+        self.mode_patch = patch.dict(os.environ, {"ROAD_TEST_DB_MODE": "sqlite"})
+        self.mode_patch.start()
+        self.addCleanup(self.mode_patch.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.data = Path(self.temp.name)
         self.data_patch = patch.object(app, "DATA_DIR", self.data)
@@ -336,6 +339,9 @@ class HandlerHarness(app.ApiHandler):
 
 class ApiEndpointTests(unittest.TestCase):
     def setUp(self):
+        self.mode_patch = patch.dict(os.environ, {"ROAD_TEST_DB_MODE": "sqlite"})
+        self.mode_patch.start()
+        self.addCleanup(self.mode_patch.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.data = Path(self.temp.name)
         self.data_patch = patch.object(app, "DATA_DIR", self.data)

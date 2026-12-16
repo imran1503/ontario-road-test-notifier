@@ -28,6 +28,7 @@ export default defineConfig({
       ROAD_TEST_API_PORT: "18766",
       ROAD_TEST_VITE_PORT: "5187",
       ROAD_TEST_DATA_DIR: dataDir,
+      ROAD_TEST_DB_MODE: "sqlite",
       ROAD_TEST_FEED_FILE: feedFile,
       ROAD_TEST_SCAN_INTERVAL: "86400",
       SMTP_USERNAME: "",

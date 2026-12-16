@@ -38,19 +38,23 @@ The web app is the intended way for drivers to use the notification service: peo
 
 The intended release is one hosted web app and API shared by its users. Drivers should be able to register and use the service without cloning this repository or starting a server on their own computer. Each account's profile and alert history must remain available across sessions and app restarts.
 
-This repository currently contains the app and API in `demo/` for local development; it is not yet a hosted public service. Before public users can rely on it, deploy the React app and an always-on API, move account data to a persistent hosted database, configure HTTPS and production secrets, set `APP_BASE_URL` to the public app URL, configure a dedicated SMTP sender, add operational monitoring, and ensure the scheduled scanner runs reliably as part of that hosted service. Do not use the local test accounts or their shared password in a public deployment.
+This repository contains the app and API in `demo/`; it is not yet a hosted public service. PostgreSQL support and migrations are available through `DATABASE_URL`. See the [PostgreSQL setup walkthrough](docs/postgres-setup.md). Before launch, deploy the React app and API, configure HTTPS and production secrets, set `APP_BASE_URL` to the public app URL, configure email, add operational monitoring, and ensure the scheduled scanner runs reliably. Do not use the local test accounts or their shared password in a public deployment.
 
 ### Run locally for development
 
 From the repository root in PowerShell:
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 cd demo\
 npm install
 npm run dev
 ```
 
-Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). The `dev` command starts the Python API on port 8766 before Vite. It requires Python 3 and Node.js. Local account preferences and notification records are stored in the ignored SQLite database at `demo/data/road_test_alerts.sqlite3`.
+The development launcher automatically uses the root `.venv` when available. Set `PYTHON` only to override that interpreter.
+
+Open the Vite URL printed in the terminal (normally `http://127.0.0.1:5173`). The `dev` command starts the Python API on port 8766 before Vite. It requires Python 3 and Node.js. With `DATABASE_URL` configured, accounts and notifications are stored in PostgreSQL. Without it, local data is stored in the ignored SQLite database at `demo/data/road_test_alerts.sqlite3`.
 
 ### Email and local test accounts
 
