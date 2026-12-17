@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import demo.server as app
+import backend.server as app
 
 
 PROFILE = {
@@ -140,7 +140,7 @@ class ServerFunctionsTests(unittest.TestCase):
             self.assertFalse(app.email_credentials_present())
         with patch.dict(os.environ, {"SMTP_USERNAME": "bot@example.test", "SMTP_PASSWORD": "secret"}, clear=False):
             self.assertTrue(app.email_credentials_present())
-        import check_dates
+        from scanner import check_dates
         profile = {"name": "Artemis", "email": "a@example.test"}
         matches = [{"location": "Barrie", "testType": "G", "date": "2030-09-22"}]
         with patch.object(check_dates, "send_email", return_value=True) as send, patch.object(check_dates, "MY_NAME", "original"):

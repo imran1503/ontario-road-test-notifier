@@ -1,4 +1,4 @@
-# Legacy scheduled checker for IL's single hard-coded profile in check_dates.py.
+# Legacy manual checker for the single profile in scanner/check_dates.py.
 name: Check Road Test Dates (IL Only)
 
 on:
@@ -30,14 +30,14 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           EMAIL_FROM_ADDRESS: ${{ secrets.EMAIL_FROM_ADDRESS }}
           EMAIL_FROM_NAME: ${{ secrets.EMAIL_FROM_NAME }}
-        run: python check_dates.py
+        run: python -m scanner.check_dates
 
       - name: Commit updated notified dates
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          if [ -f notified_dates.json ]; then
-            git add notified_dates.json
+          if [ -f scanner/notified_dates.json ]; then
+            git add scanner/notified_dates.json
             git diff --quiet && git diff --staged --quiet || (git commit -m "Update notified dates" && git push)
           else
             echo "No notified_dates.json file created. Skipping commit."

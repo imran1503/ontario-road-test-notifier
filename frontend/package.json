@@ -1,5 +1,5 @@
 {
-  "name": "ontario-road-test-alerts",
+  "name": "road-test-alert-frontend",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:python": "python -m unittest discover -s ../tests -v",
+    "test:python": "node scripts/python-tests.js",
     "test:all": "npm run test && npm run test:python && npm run test:e2e"
   },
   "dependencies": {

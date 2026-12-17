@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from demo import postgres, server
+from backend import postgres, server
 
 
 class FakePsycopgError(Exception):

@@ -1,0 +1,13 @@
+{
+  "name": "ontario-road-test-notifier",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "test": "npm --prefix frontend run test",
+    "test:python": "npm --prefix frontend run test:python",
+    "test:e2e": "npm --prefix frontend run test:e2e",
+    "test:all": "npm --prefix frontend run test:all"
+  }
+}

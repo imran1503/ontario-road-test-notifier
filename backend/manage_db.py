@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from demo import server
+from backend import server
 
 
 def main():

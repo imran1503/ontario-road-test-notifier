@@ -2,7 +2,7 @@
 
 Passwords are PBKDF2 hashes and sessions are opaque random tokens stored as
 SHA-256 hashes. PostgreSQL is used when DATABASE_URL is configured. Local
-development can also use SQLite under demo/data.
+development can also use SQLite under backend/data.
 """
 
 import ast
@@ -34,11 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from demo.postgres import PostgresIntegrityError, connect_postgres, migrate_postgres
+from backend.postgres import PostgresIntegrityError, connect_postgres, migrate_postgres
 DATA_DIR = Path(os.getenv("ROAD_TEST_DATA_DIR", APP_DIR / "data"))
 DB_FILE = DATA_DIR / "road_test_alerts.sqlite3"
-CHECKER_FILE = ROOT / "check_dates.py"
-HISTORY_FILE = ROOT / "notified_dates.json"
+CHECKER_FILE = ROOT / "scanner" / "check_dates.py"
+HISTORY_FILE = ROOT / "scanner" / "notified_dates.json"
 FEED_URL = "https://www.roadtestnotify.ca/statistics_data/bookable_dates.json"
 SESSION_COOKIE = "road_test_session"
 SESSION_SECONDS = 60 * 60 * 24 * 30
@@ -263,7 +263,7 @@ def email_credentials_present():
 
 def send_email(profile, matches):
     # Reuse the shared SMTP sender; keep the import lazy for checker-only dependencies.
-    import check_dates
+    from scanner import check_dates
 
     check_dates.MY_NAME = profile["name"]
     existing_format = [{

@@ -10,7 +10,7 @@ import uuid
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
-from demo import server as app
+from backend import server as app
 
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "TEST_DATABASE_URL is not configured")

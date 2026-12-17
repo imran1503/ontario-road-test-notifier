@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repositoryRoot = path.resolve(root, "..");
 const projectPython = path.join(
   root, "..", ".venv",
   ...(process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]),
@@ -15,8 +16,8 @@ const apiPort = Number(process.env.ROAD_TEST_API_PORT || 8766);
 const children = [];
 let stopping = false;
 
-function start(command, args) {
-  const child = spawn(command, args, { cwd: root, stdio: "inherit", env: process.env });
+function start(command, args, cwd = root) {
+  const child = spawn(command, args, { cwd, stdio: "inherit", env: process.env });
   children.push(child);
   child.on("error", (error) => {
     console.error(`Unable to start ${command}: ${error.message}`);
@@ -48,7 +49,7 @@ function portIsOpen() {
 }
 
 async function main() {
-  start(python, ["server.py"]);
+  start(python, ["-m", "backend.server"], repositoryRoot);
   for (let attempt = 0; attempt < 32; attempt += 1) {
     if (await portIsOpen()) {
       const viteArgs = [path.join(root, "node_modules", "vite", "bin", "vite.js"), "--host", "127.0.0.1"];

@@ -11,11 +11,14 @@ __pycache__/
 build/
 develop-eggs/
 dist/
-demo/node_modules/
-demo/data/
-demo/test-results/
-demo/playwright-report/
-demo/playwright/.cache/
+frontend/node_modules/
+frontend/test-results/
+frontend/playwright-report/
+frontend/playwright/.cache/
+frontend/.vite/
+backend/data/
+# Local generated files from the former demo directory.
+demo/
 downloads/
 eggs/
 .eggs/

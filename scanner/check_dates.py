@@ -7,6 +7,7 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr
 from datetime import datetime
+from pathlib import Path
 from urllib3 import Retry
 from requests.adapters import HTTPAdapter
 
@@ -18,7 +19,7 @@ except ImportError:
     pass
 
 URL = "https://www.roadtestnotify.ca/statistics_data/bookable_dates.json"
-NOTIFIED_FILE = "notified_dates.json"
+NOTIFIED_FILE = str(Path(__file__).resolve().with_name("notified_dates.json"))
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
